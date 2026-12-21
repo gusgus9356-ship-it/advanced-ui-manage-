@@ -15,7 +15,7 @@ import { getServiceClient, isLiveConfigured } from "./supabase";
  * 기록이 없는 학생은 null로 두고 화면에서 빈 상태로 표시한다.
  */
 
-const PALETTE = ["#FDE2E4", "#E0E7FF", "#D1FAE5", "#F3E8FF", "#FEF3C7", "#DBEAFE", "#FFE4E6", "#E7F5E9"];
+const PALETTE = ["#f43f5e", "#6366f1", "#10b981", "#8b5cf6", "#f59e0b", "#3b82f6", "#ec4899", "#14b8a6"];
 
 function pct(score: number, maxScore: number): number {
   return maxScore ? Math.round((score / maxScore) * 1000) / 10 : 0;
