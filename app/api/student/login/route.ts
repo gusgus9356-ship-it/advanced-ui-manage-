@@ -1,0 +1,40 @@
+import { NextResponse } from "next/server";
+import {
+  createSessionToken,
+  dummyVerify,
+  normalizeLoginId,
+  setSessionCookie,
+  STUDENT_COOKIE,
+  verifyPassword,
+} from "@/lib/server/auth";
+import { jsonError, readJson } from "@/lib/server/http";
+import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
+
+export const dynamic = "force-dynamic";
+
+/** 학생 로그인: students.login_id/password_hash(PBKDF2) 검증 */
+export async function POST(request: Request) {
+  if (!isLiveConfigured()) return jsonError("샘플 모드에서는 실제 학생 로그인이 동작하지 않습니다.");
+  const body = await readJson(request);
+  const loginId = normalizeLoginId(String(body.loginId ?? ""));
+  const password = String(body.password ?? "");
+
+  const { data: student } = await getServiceClient()
+    .from("students")
+    .select("id,name,school,password_hash")
+    .ilike("login_id", loginId)
+    .maybeSingle();
+
+  if (!student || !student.password_hash) {
+    await dummyVerify(password);
+    return jsonError("아이디 또는 비밀번호가 맞지 않습니다.", 401);
+  }
+  if (!(await verifyPassword(password, String(student.password_hash)))) {
+    return jsonError("아이디 또는 비밀번호가 맞지 않습니다.", 401);
+  }
+  await setSessionCookie(STUDENT_COOKIE, createSessionToken({ role: "student", studentId: Number(student.id) }));
+  return NextResponse.json({
+    ok: true,
+    student: { id: Number(student.id), name: String(student.name), school: String(student.school || "") },
+  });
+}

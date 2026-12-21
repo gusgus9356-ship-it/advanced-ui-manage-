@@ -1,0 +1,293 @@
+import {
+  answerKey as sampleAnswerKey,
+  exams as sampleExams,
+  recentWrongs as sampleWrongs,
+  students as sampleStudents,
+} from "@/lib/data";
+import type { DashboardData, StudentSummary } from "@/lib/types";
+import { getServiceClient, isLiveConfigured } from "./supabase";
+
+/**
+ * 대시보드 집계. 계산 규칙은 Streamlit 앱 services/analytics.py와 동일하다.
+ * - 평균 정답률: assessments 점수율 평균
+ * - 예상 점수: 평균 정답률 반올림, 범위는 기록 수에 따른 폭
+ * - 유형별 정답률: 오답 누적 비중 기반 추정 (표시용)
+ * 기록이 없는 학생은 null로 두고 화면에서 빈 상태로 표시한다.
+ */
+
+const PALETTE = ["#FDE2E4", "#E0E7FF", "#D1FAE5", "#F3E8FF", "#FEF3C7", "#DBEAFE", "#FFE4E6", "#E7F5E9"];
+
+function pct(score: number, maxScore: number): number {
+  return maxScore ? Math.round((score / maxScore) * 1000) / 10 : 0;
+}
+
+function predictedFrom(avg: number | null, count: number, wrongBy: Record<string, number>, wrongTotal: number) {
+  if (avg === null) return { predicted: null, range: null, simulation: null };
+  const spread = Math.round(5 + 8 / Math.sqrt(Math.max(1, count)));
+  const score = Math.round(avg);
+  let simulation: { qtype: string; gain: number } | null = null;
+  const entries = Object.entries(wrongBy);
+  if (entries.length > 0) {
+    const [weakest, cnt] = entries.reduce((a, b) => (b[1] > a[1] ? b : a));
+    const gain = Math.min(12, Math.max(1, Math.round((100 - avg) * (cnt / Math.max(1, wrongTotal)) * 0.45)));
+    simulation = { qtype: weakest, gain };
+  }
+  return {
+    predicted: score,
+    range: [Math.max(0, score - spread), Math.min(100, score + spread)] as [number, number],
+    simulation,
+  };
+}
+
+function typeEstimates(avg: number | null, wrongBy: Record<string, number>) {
+  const entries = Object.entries(wrongBy).sort((a, b) => b[1] - a[1]);
+  if (entries.length === 0 || avg === null) return [];
+  const total = Math.max(1, entries.reduce((a, [, c]) => a + c, 0));
+  return entries.slice(0, 3).map(([label, count]) => ({
+    label,
+    value: Math.max(5, Math.min(98, Math.round(avg - (count / total) * 45 + 12))),
+  }));
+}
+
+export function sampleDashboard(): DashboardData {
+  const students: StudentSummary[] = sampleStudents.map((s) => {
+    const weakest = [...s.types].sort((a, b) => a.value - b.value)[0];
+    return {
+      id: s.id,
+      name: s.name,
+      school: s.school,
+      grade: s.grade,
+      loginId: s.loginId,
+      hasPassword: false,
+      accuracy: s.accuracy,
+      trend: s.trend,
+      predicted: s.predicted,
+      range: s.range,
+      simulation: weakest ? { qtype: weakest.label, gain: Math.max(3, Math.round((Math.min(95, weakest.value + 15) - weakest.value) / 2)) } : null,
+      weak: s.weak,
+      spark: s.spark,
+      types: s.types,
+      rounds: s.rounds,
+      wrongTotal: s.wrongTotal,
+      assessmentCount: s.rounds.length,
+      care: Boolean(s.care),
+      recentWrongs: sampleWrongs,
+      color: s.color,
+    };
+  });
+  return {
+    mode: "sample",
+    students,
+    exams: sampleExams.map((e) => ({
+      id: e.id,
+      title: e.title,
+      school: e.school,
+      isOpen: e.status === "진행 중",
+      questionCount: e.questions,
+      submittedCount: e.submitted,
+      totalStudents: e.total,
+      status: e.status,
+    })),
+    submissions: [],
+    banner: { pending: 14, care: students.filter((s) => s.care).length, recent: 28 },
+    analyses: {},
+    aiConfigured: Boolean(process.env.ANTHROPIC_API_KEY),
+  };
+}
+
+export { sampleAnswerKey };
+
+interface Row {
+  [key: string]: unknown;
+}
+
+async function selectAll(table: string, columns: string, order?: { column: string; ascending: boolean }): Promise<Row[]> {
+  const db = getServiceClient();
+  let query = db.from(table).select(columns);
+  if (order) query = query.order(order.column, { ascending: order.ascending });
+  const { data, error } = await query;
+  if (error) throw new Error(`${table} 조회 실패: ${error.message}`);
+  return (data ?? []) as unknown as Row[];
+}
+
+export async function liveDashboard(): Promise<DashboardData> {
+  const [students, assessments, wrongs, exams, questions, submissions, subAnswers, analyses] = await Promise.all([
+    selectAll("students", "id,name,school,grade,login_id,password_hash", { column: "id", ascending: true }),
+    selectAll("assessments", "id,student_id,title,score,max_score,taken_at", { column: "taken_at", ascending: true }),
+    selectAll("wrong_answers", "id,student_id,qtype,topic,count,note,created_at", { column: "created_at", ascending: false }),
+    selectAll("exams", "id,title,school,is_open,created_at", { column: "created_at", ascending: false }),
+    selectAll("exam_questions", "id,exam_id,label,answer,points"),
+    selectAll("submissions", "id,exam_id,student_id,score,max_score,needs_review,submitted_at", { column: "submitted_at", ascending: false }),
+    selectAll("submission_answers", "id,submission_id,question_id,answer,is_correct,earned,needs_review"),
+    selectAll("wrong_analyses", "id,student_id,content,created_at", { column: "created_at", ascending: false }),
+  ]);
+
+  const byStudent = new Map<number, Row[]>();
+  for (const a of assessments) {
+    const list = byStudent.get(Number(a.student_id)) ?? [];
+    list.push(a);
+    byStudent.set(Number(a.student_id), list);
+  }
+  const wrongByStudent = new Map<number, Record<string, number>>();
+  const recentWrongByStudent = new Map<number, StudentSummary["recentWrongs"]>();
+  for (const w of wrongs) {
+    const sid = Number(w.student_id);
+    const map = wrongByStudent.get(sid) ?? {};
+    map[String(w.qtype)] = (map[String(w.qtype)] ?? 0) + Number(w.count || 1);
+    wrongByStudent.set(sid, map);
+    const recent = recentWrongByStudent.get(sid) ?? [];
+    if (recent.length < 8 && !recent.some((r) => r.type === String(w.qtype))) {
+      recent.push({
+        type: String(w.qtype),
+        topic: String(w.topic || ""),
+        count: map[String(w.qtype)],
+        memo: String(w.note || ""),
+      });
+    }
+    recentWrongByStudent.set(sid, recent);
+  }
+
+  const summaries: StudentSummary[] = students.map((s, i) => {
+    const id = Number(s.id);
+    const records = byStudent.get(id) ?? [];
+    const pcts = records.map((a) => pct(Number(a.score), Number(a.max_score)));
+    const avg = pcts.length ? Math.round((pcts.reduce((a, b) => a + b, 0) / pcts.length) * 10) / 10 : null;
+    const trend = pcts.length >= 2 ? Math.round((pcts[pcts.length - 1] - pcts[pcts.length - 2]) * 10) / 10 : null;
+    const wrongBy = wrongByStudent.get(id) ?? {};
+    const wrongTotal = Object.values(wrongBy).reduce((a, b) => a + b, 0);
+    const { predicted, range, simulation } = predictedFrom(avg, pcts.length, wrongBy, wrongTotal);
+    const weak = Object.entries(wrongBy).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([t]) => t);
+    return {
+      id,
+      name: String(s.name),
+      school: String(s.school || ""),
+      grade: String(s.grade || ""),
+      loginId: String(s.login_id || ""),
+      hasPassword: Boolean(s.password_hash),
+      accuracy: avg === null ? null : Math.round(avg),
+      trend,
+      predicted,
+      range,
+      simulation,
+      weak,
+      spark: pcts.slice(-8),
+      types: typeEstimates(avg, wrongBy),
+      rounds: pcts,
+      wrongTotal,
+      assessmentCount: pcts.length,
+      care: predicted !== null && predicted < 60,
+      recentWrongs: (recentWrongByStudent.get(id) ?? []).map((r) => ({ ...r, count: wrongBy[r.type] ?? r.count })),
+      color: PALETTE[i % PALETTE.length],
+    };
+  });
+
+  const questionCountByExam = new Map<number, number>();
+  const questionById = new Map<number, Row>();
+  for (const q of questions) {
+    questionCountByExam.set(Number(q.exam_id), (questionCountByExam.get(Number(q.exam_id)) ?? 0) + 1);
+    questionById.set(Number(q.id), q);
+  }
+  const submittedByExam = new Map<number, Set<number>>();
+  for (const sub of submissions) {
+    const set = submittedByExam.get(Number(sub.exam_id)) ?? new Set<number>();
+    set.add(Number(sub.student_id));
+    submittedByExam.set(Number(sub.exam_id), set);
+  }
+  const examTitle = new Map(exams.map((e) => [Number(e.id), String(e.title)]));
+  const studentName = new Map(students.map((s) => [Number(s.id), String(s.name)]));
+
+  const pendingBySubmission = new Map<number, { id: number; label: string; answer: string; correctAnswer: string; points: number }[]>();
+  for (const a of subAnswers) {
+    if (!a.needs_review) continue;
+    const q = questionById.get(Number(a.question_id));
+    const list = pendingBySubmission.get(Number(a.submission_id)) ?? [];
+    list.push({
+      id: Number(a.id),
+      label: String(q?.label ?? ""),
+      answer: String(a.answer || ""),
+      correctAnswer: String(q?.answer ?? ""),
+      points: Number(q?.points ?? 0),
+    });
+    pendingBySubmission.set(Number(a.submission_id), list);
+  }
+
+  const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const latestAnalysis: Record<number, string> = {};
+  for (const a of analyses) {
+    const sid = Number(a.student_id);
+    if (!(sid in latestAnalysis)) latestAnalysis[sid] = String(a.content);
+  }
+
+  return {
+    mode: "live",
+    students: summaries,
+    exams: exams.map((e) => {
+      const school = String(e.school || "");
+      const total = school ? students.filter((s) => String(s.school) === school).length : students.length;
+      return {
+        id: Number(e.id),
+        title: String(e.title),
+        school,
+        isOpen: Boolean(e.is_open),
+        questionCount: questionCountByExam.get(Number(e.id)) ?? 0,
+        submittedCount: submittedByExam.get(Number(e.id))?.size ?? 0,
+        totalStudents: total,
+        status: e.is_open ? "진행 중" : "마감",
+      };
+    }),
+    submissions: submissions.slice(0, 30).map((sub) => ({
+      id: Number(sub.id),
+      examId: Number(sub.exam_id),
+      examTitle: examTitle.get(Number(sub.exam_id)) ?? "",
+      studentId: Number(sub.student_id),
+      studentName: studentName.get(Number(sub.student_id)) ?? "",
+      score: Number(sub.score),
+      maxScore: Number(sub.max_score),
+      needsReview: Boolean(sub.needs_review),
+      submittedAt: String(sub.submitted_at),
+      pendingAnswers: pendingBySubmission.get(Number(sub.id)) ?? [],
+    })),
+    banner: {
+      pending: submissions.filter((s) => s.needs_review).length,
+      care: summaries.filter((s) => s.care).length,
+      recent: submissions.filter((s) => new Date(String(s.submitted_at)).getTime() >= weekAgo).length,
+    },
+    analyses: latestAnalysis,
+    aiConfigured: Boolean(process.env.ANTHROPIC_API_KEY),
+  };
+}
+
+export async function getDashboard(): Promise<DashboardData> {
+  return isLiveConfigured() ? liveDashboard() : sampleDashboard();
+}
+
+/** 학부모 리포트 텍스트 (Streamlit services/reports.py와 동일 구성) */
+export function parentReport(data: DashboardData, studentId: number): string {
+  const student = data.students.find((s) => s.id === studentId);
+  if (!student) return "학생을 찾을 수 없습니다.";
+  const lines = [`[${student.name} 영어 학습 리포트]`];
+  if (student.school) lines.push(`${student.school} ${student.grade}`.trim());
+  const target = data.submissions.find((s) => s.studentId === studentId);
+  if (target) {
+    const rate = target.maxScore ? Math.round((target.score / target.maxScore) * 1000) / 10 : 0;
+    lines.push(
+      `최근 회차 '${target.examTitle}': ${target.score}/${target.maxScore}점 (정답률 ${rate}%)` +
+        (target.needsReview ? " · 서답형 확인 중" : ""),
+    );
+  }
+  if (student.accuracy !== null) {
+    lines.push(`누적 평균 정답률 ${student.accuracy}% (기록 ${student.assessmentCount}건)`);
+  }
+  if (student.weak.length > 0) {
+    lines.push(`취약 유형: ${student.weak.join(", ")}`);
+  }
+  if (student.predicted !== null && student.range) {
+    lines.push(`예상 내신 점수: ${student.predicted}점 (예상 범위 ${student.range[0]}~${student.range[1]}점)`);
+  }
+  const analysis = data.analyses[studentId];
+  if (analysis) {
+    lines.push("", "[오답 분석 요약]", analysis.slice(0, 800) + (analysis.length > 800 ? "…" : ""));
+  }
+  lines.push("", "다음 수업에서는 취약 유형 중심으로 보강하겠습니다.");
+  return lines.join("\n");
+}

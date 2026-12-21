@@ -1,53 +1,59 @@
 # EduDash · 학생 관리 (Next.js)
 
-Streamlit 학생 관리 앱(`~/student-manager`)의 Next.js 버전 1차 구축본입니다.
+Streamlit 학생 관리 앱(`~/student-manager`)의 Next.js 버전입니다.
 디자인은 나노바나나 시안 4종(학습 현황 / 내신 점수 예측 / 학생 상세 분석 / 모바일 답안)을 기준으로 했습니다.
+배포: https://advanced-ui-manage.vercel.app/ (GitHub `gusgus9356-ship-it/advanced-ui-manage-` push 시 자동 재배포)
 
-## 현재 상태 (1차)
+## 동작 방식
 
-- 선생님 화면: 학습 현황(오늘 할 일 배너, KPI, 학생 카드), 내신 점수 예측(학교별 그룹),
-  학생 상세 분석(추이 차트, 유형별 정답률, 최근 오답, 리포트 복사), 학생 관리, 과제·시험, 설정
-- 학생 화면: 로그인 화면 + 모바일 답안 입력(문항 그리드, 진행률, 미답 경고, 제출 시 채점 결과)
-- 실제 학생 8명(대명여고 서새봄·현나연, 금정여고 연현정·김민주·박지혜, 용인고 김기호·김세현·김경호)
-  샘플 데이터로 동작합니다. 점수·기록은 화면 확인용 예시 수치입니다.
-- Supabase 연동은 환경변수 자리(`lib/supabase.ts`, `.env.example`)만 마련했고,
-  키가 없으면 샘플 데이터로 동작합니다. 실제 DB 연결·학생 인증·제출 저장은 다음 단계입니다.
+- **라이브 모드**: 아래 환경변수가 모두 등록되면 실제 Supabase 데이터로 동작합니다.
+  - 선생님 로그인(`TEACHER_PASSWORD`) 전에는 대시보드 데이터 접근이 차단됩니다.
+  - 학생 로그인: 기존 `students.login_id` / `password_hash`(PBKDF2, Streamlit 앱과 동일 형식) 검증.
+    학생 관리 화면에서 아이디 발급·비밀번호 초기화가 가능하고, 임시 비밀번호는 한 번만 표시됩니다.
+  - 대시보드 KPI·학생 카드·점수 예측·학생 상세는 `students` / `assessments` / `wrong_answers`
+    실제 기록으로 계산합니다. 기록이 없으면 가짜 수치 대신 빈 상태로 표시합니다.
+  - 회차 등록: 정답표 빠른 입력 문자열(예: `24135…`) + 유형 목록 + 서답형 개수로 `exams`/`exam_questions` 생성.
+  - 학생 답안 제출: 서버에서 자동 채점해 `submissions` / `submission_answers` / `assessments` /
+    `wrong_answers`에 저장합니다. 서답형 불일치는 선생님 확인 대기로 남고, 과제·시험 화면에서
+    정답 인정/불인정을 반영할 수 있습니다.
+  - 오답 분석: `ANTHROPIC_API_KEY`가 있으면 Claude 분석을 `wrong_analyses`에 저장하고,
+    없으면 안내만 표시합니다(가짜 분석 저장 안 함).
+  - 학부모 리포트: 학생 상세 화면에서 카톡 복사 붙여넣기용 텍스트를 생성합니다.
+- **샘플 모드**: 환경변수가 하나라도 없으면 예시 수치로 화면만 보여주고, 저장은 하지 않습니다.
+  화면 상단에 샘플 모드임이 표시됩니다.
+
+보안: Supabase 접근은 전부 서버 라우트(`app/api/...`)에서 `SUPABASE_SERVICE_ROLE_KEY`로만 합니다.
+기존 스키마는 RLS가 켜져 있고 anon 정책이 없어, 브라우저에서 직접 읽을 수 없습니다.
+학생에게 내려가는 회차 정보에는 정답과 문항 본문이 포함되지 않습니다.
+
+## Vercel 환경변수 등록 (순서)
+
+Vercel 프로젝트 → **Settings → Environment Variables**에서 아래를 등록한 뒤
+**Deployments → 최신 배포 → Redeploy** 하세요. 키 값은 채팅으로 주고받지 말고 각 사이트 화면에만 입력하세요.
+
+| 순서 | 변수 | 값 | 비고 |
+| --- | --- | --- | --- |
+| 1 | `NEXT_PUBLIC_SUPABASE_URL` | `https://hsphuulektrcaexysgbo.supabase.co` | Supabase 대시보드 → Settings → API의 Project URL |
+| 2 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase secret(service_role) 키 | **절대 `NEXT_PUBLIC_` 접두사 금지**. 노출됐던 옛 키는 삭제하고 새로 발급한 키를 넣으세요 |
+| 3 | `TEACHER_PASSWORD` | 직접 정한 선생님 비밀번호 | 이 비밀번호로 대시보드에 로그인합니다 |
+| 4 | `ANTHROPIC_API_KEY` | Anthropic API 키 | 오답 분석용. 크레딧이 있어야 동작합니다 |
+
+선택 변수: `SESSION_SECRET`(세션 서명 키, 없으면 `TEACHER_PASSWORD` 사용),
+`ANTHROPIC_MODEL`(기본값 `claude-sonnet-4-5`).
+
+전제: Supabase 프로젝트에 전체 스키마(`~/student-manager/supabase/schema.sql`, v3 포함)가
+실행돼 있어야 합니다. 학생 로그인 발급에는 `login_id`/`password_hash` 컬럼(schema_v3)이 필요합니다.
 
 ## 로컬 실행
 
 ```bash
 npm install
-npm run dev     # http://localhost:3000
-npm run build   # 프로덕션 빌드 확인
+cp .env.example .env.local   # 값을 채우면 라이브, 비우면 샘플 모드
+npm run dev                  # http://localhost:3000
+npm run build                # 프로덕션 빌드 확인
 ```
-
-## Vercel 배포 방법
-
-Next.js 자체는 무료(오픈소스)이고, Vercel Hobby 플랜도 개인용은 무료입니다.
-
-1. 이 폴더를 GitHub 저장소로 올립니다. (아직 로컬 git 커밋까지만 되어 있음)
-   - GitHub에서 새 저장소 생성 → `git remote add origin <저장소 URL>` → `git push -u origin main`
-2. [vercel.com](https://vercel.com) 가입(GitHub 계정으로 로그인 가능) → **Add New → Project**
-3. 방금 올린 저장소를 Import → Framework가 Next.js로 자동 감지되는지 확인 → **Deploy**
-4. 배포가 끝나면 `https://<프로젝트명>.vercel.app` 주소가 생깁니다.
-   이후 GitHub에 push할 때마다 자동 재배포됩니다.
-
-### 환경변수 (Vercel 프로젝트 → Settings → Environment Variables)
-
-| 변수 | 용도 | 비고 |
-| --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase 프로젝트 URL | 브라우저 노출 OK |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase publishable/anon 키 | 브라우저 노출 OK |
-| `SUPABASE_SERVICE_ROLE_KEY` | 서버 전용 secret 키 | **절대 `NEXT_PUBLIC_` 접두사 금지**, 서버 라우트에서만 사용 |
-| `ANTHROPIC_API_KEY` | AI 오답 분석 | 서버 전용 |
-
-주의: 기존 Supabase 스키마는 RLS가 켜져 있고 anon 정책이 없어서, 학생 실명 데이터는
-브라우저에서 직접 읽을 수 없습니다. 실제 DB 연결 단계에서는 서버 라우트(`app/api/...`)를
-거쳐 service_role 키로 접근하는 구조로 붙여야 합니다. 키 값은 채팅으로 주고받지 말고
-Vercel/Supabase 화면에만 입력하세요.
 
 ## 다음 단계
 
-1. GitHub 저장소 생성 + Vercel 연결 (사용자 계정 필요)
-2. Supabase 실제 연결: 학생/회차/제출 조회·저장, 학생 로그인 인증
-3. verified 문제 파일 동기화, Claude 오답 분석, 학부모 리포트, 오답 재출제 이식
+- verified 문제 파일 동기화, 오답 재출제 이식
+- 학생 본인 기록 화면, 회차별 제출 현황 상세
