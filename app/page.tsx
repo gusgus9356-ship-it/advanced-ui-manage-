@@ -603,6 +603,8 @@ function StudentsView({
   const [newGrade, setNewGrade] = useState("고1");
   const [loginInputs, setLoginInputs] = useState<Record<number, string>>({});
   const [issued, setIssued] = useState<Record<number, string>>({});
+  const [seeding, setSeeding] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   return (
     <>
@@ -612,6 +614,42 @@ function StudentsView({
         {schools.map((s) => (
           <button key={s} className={`pill ${school === s ? "active" : ""}`} onClick={() => setSchool(s)}>{s}</button>
         ))}
+      </div>
+      <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginTop: 18 }}>
+        <button
+          className="primary-btn"
+          disabled={seeding}
+          onClick={async () => {
+            if (!live) {
+              setNotice("샘플 모드에서는 학생을 저장할 수 없습니다. 환경변수를 먼저 등록하세요.");
+              return;
+            }
+            const ok = window.confirm(
+              "실제 학생 8명을 등록할까요?\n\n대명여고 서새봄·현나연\n금정여고 연현정·김민주·박지혜\n용인고 김기호·김세현·김경호\n\n점수·오답 없이 학생만 등록되고, 이미 같은 이름·학교가 있으면 건너뜁니다.",
+            );
+            if (!ok) return;
+            setSeeding(true);
+            try {
+              const body = await fetchJson("/api/teacher/students/seed", { method: "POST" });
+              await onChanged();
+              const inserted = Number(body.inserted ?? 0);
+              const skipped = Number(body.skipped ?? 0);
+              setNotice(
+                `실제 학생 ${inserted}명을 등록했어요.` +
+                  (skipped > 0 ? ` 이미 등록돼 있어 ${skipped}명은 건너뛰었어요.` : ""),
+              );
+            } catch (err) {
+              setNotice(err instanceof Error ? err.message : "등록하지 못했습니다.");
+            } finally {
+              setSeeding(false);
+            }
+          }}
+        >
+          {seeding ? "등록 중…" : "실제 학생 8명 등록"}
+        </button>
+        <span className="meta" style={{ color: "var(--muted)", fontSize: 13.5 }}>
+          옛 샘플 학생을 먼저 삭제한 뒤 눌러주세요. 이미 있는 학생은 중복 등록되지 않아요.
+        </span>
       </div>
       <section className="card list-card">
         {students.length === 0 && <p className="empty-note">등록된 학생이 없어요.</p>}
@@ -658,6 +696,36 @@ function StudentsView({
                 </>
               )}
               <button className="ghost-btn" onClick={() => onSelect(s.id)}>상세 보기</button>
+              <button
+                className="ghost-btn"
+                style={{ color: "#be123c", borderColor: "#fecdd3" }}
+                disabled={deletingId === s.id}
+                onClick={async () => {
+                  if (!live) {
+                    setNotice("샘플 모드에서는 학생을 삭제할 수 없습니다. 환경변수를 먼저 등록하세요.");
+                    return;
+                  }
+                  const ok = window.confirm(
+                    `${s.school || "학교 미입력"} ${s.name} 학생을 삭제할까요?\n\n이 학생의 제출·점수·오답 기록도 함께 삭제되며, 되돌릴 수 없습니다.`,
+                  );
+                  if (!ok) return;
+                  setDeletingId(s.id);
+                  try {
+                    await fetchJson("/api/teacher/students", {
+                      method: "DELETE",
+                      body: JSON.stringify({ studentId: s.id }),
+                    });
+                    await onChanged();
+                    setNotice(`${s.name} 학생을 삭제했어요.`);
+                  } catch (err) {
+                    setNotice(err instanceof Error ? err.message : "삭제하지 못했습니다.");
+                  } finally {
+                    setDeletingId(null);
+                  }
+                }}
+              >
+                {deletingId === s.id ? "삭제 중…" : "삭제"}
+              </button>
             </span>
           </div>
         ))}
@@ -691,7 +759,7 @@ function StudentsView({
         <input value={newGrade} onChange={(e) => setNewGrade(e.target.value)} placeholder="학년" style={{ width: 90 }} />
         <button className="primary-btn" type="submit">학생 추가</button>
       </form>
-      {!live && <p className="sample-note">샘플 모드라 추가·발급은 저장되지 않아요.</p>}
+      {!live && <p className="sample-note">샘플 모드라 추가·발급·삭제·실제 학생 8명 등록은 저장되지 않아요.</p>}
     </>
   );
 }
