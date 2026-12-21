@@ -1132,6 +1132,9 @@ function ExamsView({
   const [analysisResult, setAnalysisResult] = useState<Record<number, string>>({});
 
   const pending = data.submissions.filter((s) => s.needsReview);
+  const answerCount = [...answerString].filter((ch) => "12345①②③④⑤".includes(ch)).length;
+  const qtypeCount = qtypes.split(/[,\\n]/).map((t) => t.trim()).filter(Boolean).length;
+  const qtypeMismatch = qtypeCount > 0 && answerCount > 0 && qtypeCount !== answerCount;
 
   return (
     <>
@@ -1141,11 +1144,36 @@ function ExamsView({
       <section className="card form-card">
         <h3>회차 등록 (정답표)</h3>
         <p className="meta">종이 시험지를 나눠주고 학생은 로그인해서 답만 입력해요. 정답은 24135…처럼 이어서 입력하세요.</p>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => {
+              setExamSchool("");
+              if (!title.trim()) setTitle("방학 모의고사 1회차");
+            }}
+          >
+            방학 공통 모의고사 (전체 학교)
+          </button>
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => {
+              if (!examSchool) setExamSchool("대명여고");
+            }}
+          >
+            학교별 내신 회차
+          </button>
+        </div>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
             if (!live) {
               setNotice("샘플 모드에서는 회차를 저장할 수 없습니다. 환경변수를 먼저 등록하세요.");
+              return;
+            }
+            if (qtypeMismatch) {
+              setNotice(`유형이 ${qtypeCount}개예요. 객관식 ${answerCount}문항과 개수를 맞춰주세요. 안 맞으면 유형별 통계가 틀어져요.`);
               return;
             }
             try {
@@ -1186,6 +1214,14 @@ function ExamsView({
               rows={writtenCount}
             />
           )}
+          <p className="meta" style={{ margin: "12px 0 0" }}>
+            {examSchool
+              ? `${examSchool} 학생에게만 보여요.`
+              : "전체 학교 학생 모두에게 보여요. 방학 공통 모의고사는 이걸로 등록하세요."}
+            {answerCount > 0 ? ` 객관식 ${answerCount}문항` : ""}
+            {qtypeCount > 0 ? ` · 유형 ${qtypeCount}개` : ""}
+            {qtypeMismatch ? " · 개수가 달라 등록할 수 없어요." : ""}
+          </p>
           <button className="primary-btn" type="submit" style={{ marginTop: 14 }}>회차 등록</button>
         </form>
       </section>
