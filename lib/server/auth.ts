@@ -10,10 +10,11 @@ import { cookies } from "next/headers";
 
 export const TEACHER_COOKIE = "edudash_teacher";
 export const STUDENT_COOKIE = "edudash_student";
+export const PARENT_COOKIE = "edudash_parent";
 const MAX_AGE = 60 * 60 * 24 * 7; // 7일
 
 interface SessionPayload {
-  role: "teacher" | "student";
+  role: "teacher" | "student" | "parent";
   studentId?: number;
   exp: number;
 }
@@ -35,7 +36,7 @@ export function createSessionToken(payload: Omit<SessionPayload, "exp">): string
 
 export function verifySessionToken(
   token: string | undefined,
-  role: "teacher" | "student",
+  role: "teacher" | "student" | "parent",
 ): SessionPayload | null {
   if (!token || !signingSecret()) return null;
   const [encoded, sig] = token.split(".");
@@ -76,6 +77,13 @@ export async function teacherSession(): Promise<boolean> {
 export async function studentSessionId(): Promise<number | null> {
   const store = await cookies();
   const payload = verifySessionToken(store.get(STUDENT_COOKIE)?.value, "student");
+  return payload?.studentId ?? null;
+}
+
+/** 학부모 세션에 묶인 자녀 학생 id. 학부모는 이 학생 1명만 조회할 수 있다. */
+export async function parentSessionStudentId(): Promise<number | null> {
+  const store = await cookies();
+  const payload = verifySessionToken(store.get(PARENT_COOKIE)?.value, "parent");
   return payload?.studentId ?? null;
 }
 
@@ -150,4 +158,20 @@ export function generateTemporaryPassword(length = 10): string {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
   const bytes = randomBytes(length);
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+}
+
+// ---------------------------------------------------------------------
+// 학부모 코드: 선생님이 학생별로 발급하는 XXXX-XXXX 코드.
+// DB에는 학생 비밀번호와 같은 PBKDF2 해시만 저장한다(students.parent_code_hash).
+// ---------------------------------------------------------------------
+export function generateParentCode(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 헷갈리는 I·O·0·1 제외
+  const bytes = randomBytes(8);
+  const raw = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+  return `${raw.slice(0, 4)}-${raw.slice(4)}`;
+}
+
+/** 입력한 학부모 코드를 해시 비교용으로 정규화 (하이픈·공백·소문자 허용) */
+export function normalizeParentCode(code: string): string {
+  return (code ?? "").replace(/[\s-]/g, "").toUpperCase();
 }

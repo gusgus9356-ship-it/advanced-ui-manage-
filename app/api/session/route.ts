@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { studentSessionId, teacherSession } from "@/lib/server/auth";
+import { parentSessionStudentId, studentSessionId, teacherSession } from "@/lib/server/auth";
 import { isLiveConfigured, missingEnv } from "@/lib/server/supabase";
 import { getServiceClient } from "@/lib/server/supabase";
 
@@ -9,15 +9,26 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const live = isLiveConfigured();
   let student: { id: number; name: string; school: string } | null = null;
+  let parent: { id: number; name: string; school: string } | null = null;
   if (live) {
+    const db = getServiceClient();
     const studentId = await studentSessionId();
     if (studentId) {
-      const { data } = await getServiceClient()
+      const { data } = await db
         .from("students")
         .select("id,name,school")
         .eq("id", studentId)
         .maybeSingle();
       if (data) student = { id: Number(data.id), name: String(data.name), school: String(data.school || "") };
+    }
+    const parentStudentId = await parentSessionStudentId();
+    if (parentStudentId) {
+      const { data } = await db
+        .from("students")
+        .select("id,name,school")
+        .eq("id", parentStudentId)
+        .maybeSingle();
+      if (data) parent = { id: Number(data.id), name: String(data.name), school: String(data.school || "") };
     }
   }
   return NextResponse.json({
@@ -26,6 +37,7 @@ export async function GET() {
     missingEnv: live ? [] : missingEnv(),
     teacherAuthed: live ? await teacherSession() : false,
     student,
+    parent,
     aiConfigured: Boolean(process.env.ANTHROPIC_API_KEY),
   });
 }

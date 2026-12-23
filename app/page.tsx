@@ -2,16 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { answerKey, schools } from "@/lib/data";
-import type { DashboardData, StudentExam, StudentSummary } from "@/lib/types";
+import type { DashboardData, ParentViewData, StudentExam, StudentSummary } from "@/lib/types";
 
 type View = "dashboard" | "overview" | "students" | "exams" | "prediction" | "stats" | "detail" | "settings";
-type Mode = "teacher" | "student";
+type Mode = "entry" | "teacher" | "student" | "parent";
 
 interface SessionInfo {
   mode: "sample" | "live";
   missingEnv: string[];
   teacherAuthed: boolean;
   student: { id: number; name: string; school: string } | null;
+  parent: { id: number; name: string; school: string } | null;
   aiConfigured: boolean;
 }
 
@@ -168,7 +169,7 @@ export default function Home() {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [data, setData] = useState<DashboardData | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [mode, setMode] = useState<Mode>("teacher");
+  const [mode, setMode] = useState<Mode>("entry");
   const [view, setView] = useState<View>("dashboard");
   const [school, setSchool] = useState<(typeof schools)[number]>("전체");
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -196,10 +197,11 @@ export default function Home() {
   }, [loadSession]);
 
   useEffect(() => {
-    if (teacherReady && !data) {
+    // 선생님 화면에 들어갈 때만 전체 데이터를 불러온다 (학부모/학생 화면에 섞이지 않게)
+    if (mode === "teacher" && teacherReady && !data) {
       loadDashboard().catch((err) => setLoadError(err instanceof Error ? err.message : "데이터를 불러오지 못했습니다."));
     }
-  }, [teacherReady, data, loadDashboard]);
+  }, [mode, teacherReady, data, loadDashboard]);
 
   const refresh = useCallback(async () => {
     setNotice("");
@@ -285,12 +287,35 @@ export default function Home() {
     );
   }
 
+  if (mode === "entry") {
+    return (
+      <RoleSelect
+        live={live}
+        teacherAuthed={session.teacherAuthed}
+        student={session.student}
+        parent={session.parent}
+        onPick={setMode}
+      />
+    );
+  }
+
   if (mode === "student") {
     return (
       <StudentMode
         live={live}
         initialStudent={session.student}
-        onBack={() => setMode("teacher")}
+        onBack={() => setMode("entry")}
+        onSessionChange={loadSession}
+      />
+    );
+  }
+
+  if (mode === "parent") {
+    return (
+      <ParentMode
+        live={live}
+        initialParent={session.parent}
+        onBack={() => setMode("entry")}
         onSessionChange={loadSession}
       />
     );
@@ -302,7 +327,7 @@ export default function Home() {
         onDone={async () => {
           await loadSession();
         }}
-        onStudentMode={() => setMode("student")}
+        onBack={() => setMode("entry")}
       />
     );
   }
@@ -348,6 +373,12 @@ export default function Home() {
           </div>
           <button className="student-mode-btn" onClick={() => setMode("student")}>
             학생 화면 보기
+          </button>
+          <button className="student-mode-btn" onClick={() => setMode("parent")}>
+            학부모 화면 보기
+          </button>
+          <button className="student-mode-btn" onClick={() => setMode("entry")}>
+            역할 선택으로
           </button>
         </div>
       </aside>
@@ -858,6 +889,10 @@ export default function Home() {
                     <span className={`status ${live ? "done" : ""}`}>{live ? "사용 가능" : "샘플 모드"}</span>
                   </div>
                   <div className="list-row">
+                    <div><b>학부모 로그인</b><div className="meta">학생 관리에서 학생별 학부모 코드를 발급하면, 학부모는 학생 아이디와 코드로 자녀 기록만 볼 수 있어요.</div></div>
+                    <span className={`status ${live ? "done" : ""}`}>{live ? "사용 가능" : "샘플 모드"}</span>
+                  </div>
+                  <div className="list-row">
                     <div><b>AI 오답 분석</b><div className="meta">ANTHROPIC_API_KEY를 Vercel 환경변수에 넣으면 활성화돼요.</div></div>
                     <span className={`status ${session.aiConfigured ? "done" : ""}`}>{session.aiConfigured ? "연결됨" : "키 없음"}</span>
                   </div>
@@ -886,7 +921,7 @@ export default function Home() {
   );
 }
 
-function TeacherLogin({ onDone, onStudentMode }: { onDone: () => Promise<void>; onStudentMode: () => void }) {
+function TeacherLogin({ onDone, onBack }: { onDone: () => Promise<void>; onBack: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -920,7 +955,7 @@ function TeacherLogin({ onDone, onStudentMode }: { onDone: () => Promise<void>; 
           {error && <div className="warn">{error}</div>}
           <button className="full-btn" type="submit" disabled={busy}>{busy ? "확인 중…" : "로그인"}</button>
         </form>
-        <button className="ghost-btn full-ghost" onClick={onStudentMode}>학생 화면으로 가기</button>
+        <button className="ghost-btn full-ghost" onClick={onBack}>역할 선택으로 돌아가기</button>
       </div>
     </div>
   );
@@ -948,6 +983,7 @@ function StudentsView({
   const [newGrade, setNewGrade] = useState("고1");
   const [loginInputs, setLoginInputs] = useState<Record<number, string>>({});
   const [issued, setIssued] = useState<Record<number, string>>({});
+  const [issuedParentCodes, setIssuedParentCodes] = useState<Record<number, string>>({});
   const [seeding, setSeeding] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
@@ -1006,9 +1042,15 @@ function StudentsView({
                 <b>{s.name}</b>
                 <span className="meta" style={{ display: "block" }}>
                   {s.school || "학교 미입력"}{s.grade ? ` · ${s.grade}` : ""} · 로그인 아이디 {s.loginId || "미발급"}
+                  {` · 학부모 코드 ${s.hasParentCode ? "발급됨" : "미발급"}`}
                   {s.accuracy !== null ? ` · 정답률 ${s.accuracy}%` : " · 기록 없음"}
                 </span>
                 {issued[s.id] && <span className="issued">임시 비밀번호: {issued[s.id]} (지금만 표시돼요)</span>}
+                {issuedParentCodes[s.id] && (
+                  <span className="issued">
+                    학부모 코드: {issuedParentCodes[s.id]} (지금만 표시돼요 · 학부모는 학생 아이디와 이 코드로 로그인해요)
+                  </span>
+                )}
               </span>
             </div>
             <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -1038,6 +1080,46 @@ function StudentsView({
                   >
                     {s.hasPassword ? "비밀번호 초기화" : "로그인 발급"}
                   </button>
+                  <button
+                    className="ghost-btn"
+                    onClick={async () => {
+                      try {
+                        const body = await fetchJson("/api/teacher/students/parent-code", {
+                          method: "POST",
+                          body: JSON.stringify({ studentId: s.id }),
+                        });
+                        setIssuedParentCodes((prev) => ({ ...prev, [s.id]: String(body.parentCode) }));
+                        setNotice(`${s.name} 학부모 코드를 발급했어요. 이전 코드는 무효예요.`);
+                        await onChanged();
+                      } catch (err) {
+                        setNotice(err instanceof Error ? err.message : "발급하지 못했습니다.");
+                      }
+                    }}
+                  >
+                    {s.hasParentCode ? "학부모 코드 재발급" : "학부모 코드 발급"}
+                  </button>
+                  {s.hasParentCode && (
+                    <button
+                      className="ghost-btn"
+                      onClick={async () => {
+                        const ok = window.confirm(`${s.name} 학부모 코드를 폐기할까요?\n\n학부모는 더 이상 로그인할 수 없어요.`);
+                        if (!ok) return;
+                        try {
+                          await fetchJson("/api/teacher/students/parent-code", {
+                            method: "POST",
+                            body: JSON.stringify({ studentId: s.id, revoke: true }),
+                          });
+                          setIssuedParentCodes((prev) => ({ ...prev, [s.id]: "" }));
+                          setNotice(`${s.name} 학부모 코드를 폐기했어요.`);
+                          await onChanged();
+                        } catch (err) {
+                          setNotice(err instanceof Error ? err.message : "폐기하지 못했습니다.");
+                        }
+                      }}
+                    >
+                      코드 폐기
+                    </button>
+                  )}
                 </>
               )}
               <button className="ghost-btn" onClick={() => onSelect(s.id)}>상세 보기</button>
@@ -1667,6 +1749,303 @@ function StudentMode({
             </button>
           </>
         )}
+      </div>
+    </div>
+  );
+}
+
+function RoleSelect({
+  live,
+  teacherAuthed,
+  student,
+  parent,
+  onPick,
+}: {
+  live: boolean;
+  teacherAuthed: boolean;
+  student: { id: number; name: string; school: string } | null;
+  parent: { id: number; name: string; school: string } | null;
+  onPick: (mode: Mode) => void;
+}) {
+  const roles: { mode: Mode; title: string; desc: string; icon: string }[] = [
+    {
+      mode: "teacher",
+      title: "선생님",
+      desc: !live
+        ? "샘플 대시보드로 화면을 확인해요"
+        : teacherAuthed
+          ? "로그인돼 있어요 · 바로 입장"
+          : "비밀번호로 로그인해 전체 학생을 관리해요",
+      icon: "cap",
+    },
+    {
+      mode: "student",
+      title: "학생",
+      desc: student ? `${student.name} 학생으로 로그인돼 있어요` : "아이디와 비밀번호로 답안을 입력해요",
+      icon: "clipboard",
+    },
+    {
+      mode: "parent",
+      title: "학부모",
+      desc: parent
+        ? `${parent.name} 학생 리포트를 바로 볼 수 있어요`
+        : "학생 아이디와 학부모 코드로 자녀 기록만 봐요",
+      icon: "users",
+    },
+  ];
+  return (
+    <div className="student-shell">
+      <div className="phone role-phone">
+        <div className="login-hero">
+          <div className="logo-mark"><Icon name="cap" size={26} /></div>
+          <h1>Edu English</h1>
+          <p>어떤 역할로 들어가실까요?</p>
+        </div>
+        <div className="role-list">
+          {roles.map((role) => (
+            <button key={role.mode} className="role-card" onClick={() => onPick(role.mode)}>
+              <span className="role-icon"><Icon name={role.icon} size={24} /></span>
+              <span className="role-text">
+                <b>{role.title}</b>
+                <small>{role.desc}</small>
+              </span>
+              <span className="role-arrow">›</span>
+            </button>
+          ))}
+        </div>
+        {!live && <p className="login-hint">샘플 모드예요. 실제 데이터는 환경변수 등록 후 연결됩니다.</p>}
+      </div>
+    </div>
+  );
+}
+
+function ParentMode({
+  live,
+  initialParent,
+  onBack,
+  onSessionChange,
+}: {
+  live: boolean;
+  initialParent: { id: number; name: string; school: string } | null;
+  onBack: () => void;
+  onSessionChange: () => Promise<unknown>;
+}) {
+  const [parent, setParent] = useState(initialParent);
+  const [loginId, setLoginId] = useState("");
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<ParentViewData | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const loadView = useCallback(async () => {
+    const body = await fetchJson("/api/parent/me");
+    setView(body.data as ParentViewData);
+  }, []);
+
+  useEffect(() => {
+    if ((parent || !live) && !view) {
+      // 샘플 모드에서는 로그인 폼을 거치지 않아도 예시 리포트를 바로 보여준다.
+      if (live) {
+        loadView().catch((err) => setError(err instanceof Error ? err.message : "리포트를 불러오지 못했습니다."));
+      }
+    }
+  }, [live, parent, view, loadView]);
+
+  if (!view) {
+    return (
+      <div className="student-shell">
+        <div className="phone">
+          <div className="phone-top">
+            <button aria-label="역할 선택으로" onClick={onBack}>‹</button>
+            <span />
+          </div>
+          <div className="login-hero">
+            <div className="logo-mark"><Icon name="users" size={26} /></div>
+            <h1>학부모 로그인</h1>
+            <p>학생 아이디와 선생님께 받은 학부모 코드를 입력하세요.<br />자녀 기록만 볼 수 있어요.</p>
+          </div>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setError("");
+              setBusy(true);
+              try {
+                if (!live) {
+                  await loadView();
+                  return;
+                }
+                const body = await fetchJson("/api/parent/login", {
+                  method: "POST",
+                  body: JSON.stringify({ loginId, code }),
+                });
+                setParent(body.student as { id: number; name: string; school: string });
+                await onSessionChange();
+                await loadView();
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "로그인하지 못했습니다.");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <div className="field">
+              <label htmlFor="parent-login-id">학생 아이디</label>
+              <input
+                id="parent-login-id"
+                value={loginId}
+                onChange={(e) => setLoginId(e.target.value)}
+                placeholder="예: minju01"
+                autoComplete="username"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="parent-code">학부모 코드</label>
+              <input
+                id="parent-code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder="예: K7M2-9QX4"
+                autoComplete="one-time-code"
+              />
+            </div>
+            {error && <div className="warn">{error}</div>}
+            <button className="full-btn" type="submit" disabled={busy}>{busy ? "확인 중…" : "자녀 리포트 보기"}</button>
+          </form>
+          {!live && (
+            <p className="login-hint">샘플 모드라 아무 값이나 넣어도 예시 리포트로 넘어가요.<br />실제 데이터에서는 선생님이 발급한 코드가 필요해요.</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const child = view.student;
+  const latest = view.submissions[0];
+  const latestRate = latest && latest.maxScore ? Math.round((latest.score / latest.maxScore) * 1000) / 10 : null;
+
+  return (
+    <div className="parent-shell">
+      <div className="parent-wrap">
+        <div className="parent-head">
+          <button className="back-link" onClick={onBack}>‹ 역할 선택</button>
+          <button
+            className="ghost-btn"
+            onClick={async () => {
+              if (live) await fetchJson("/api/parent/logout", { method: "POST" }).catch(() => undefined);
+              setParent(null);
+              setView(null);
+              await onSessionChange();
+              onBack();
+            }}
+          >
+            로그아웃
+          </button>
+        </div>
+        {!live && (
+          <div className="sample-banner">샘플 모드예요. 아래 수치는 화면 확인용 예시입니다.</div>
+        )}
+        <section className="banner parent-banner">
+          <div className="banner-title">
+            <h2><Icon name="users" size={20} /> {child.name} 학생 학습 리포트</h2>
+            <span className="live-pill">{child.school || "학교 미입력"}{child.grade ? ` · ${child.grade}` : ""}</span>
+          </div>
+          <div className="banner-grid">
+            <div className="banner-stat">
+              <small>최근 점수</small>
+              <b>{latest ? `${latest.score}점` : "기록 없음"}</b>
+              <span>{latest ? `${latest.examTitle} · 정답률 ${latestRate}%` : "아직 제출한 회차가 없어요"}</span>
+            </div>
+            <div className="banner-stat">
+              <small>평균 정답률</small>
+              <b>{child.accuracy !== null ? `${child.accuracy}%` : "기록 없음"}</b>
+              <span>
+                {child.trend !== null
+                  ? `직전 회차 대비 ${child.trend > 0 ? "+" : ""}${child.trend}%p`
+                  : `기록 ${child.assessmentCount}건`}
+              </span>
+            </div>
+            <div className="banner-stat">
+              <small>예상 내신 점수</small>
+              <b>{child.predicted !== null ? `${child.predicted}점` : "기록 없음"}</b>
+              <span>{child.range ? `예상 범위 ${child.range[0]}~${child.range[1]}점` : "기록이 쌓이면 계산돼요"}</span>
+            </div>
+          </div>
+        </section>
+
+        <div className="chart-grid">
+          <section className="card chart-card">
+            <h3>정답률 추이</h3>
+            <LineChart data={child.rounds} />
+          </section>
+          <section className="card chart-card">
+            <h3>유형별 약점</h3>
+            {child.types.length === 0 ? (
+              <p className="empty-note">아직 오답 기록이 없어요.</p>
+            ) : (
+              <>
+                {child.types.map((t) => (
+                  <div className="type-bar" key={t.label}>
+                    <span>{t.label}</span>
+                    <span className="bar-track">
+                      <span className="bar-fill" style={{ width: `${t.value}%`, background: barColor(t.value), display: "block" }} />
+                    </span>
+                    <b>{t.value}%</b>
+                  </div>
+                ))}
+                {child.weak.length > 0 && (
+                  <div className="chips">
+                    {child.weak.map((w) => <span className="chip" key={w}>취약 · {w}</span>)}
+                  </div>
+                )}
+                <p className="empty-note">누적 오답 {child.wrongTotal}문항 기준 추정이에요.</p>
+              </>
+            )}
+          </section>
+        </div>
+
+        <section className="card list-card">
+          <h3 className="parent-section-title">최근 제출 회차</h3>
+          {view.submissions.length === 0 ? (
+            <p className="empty-note">아직 제출한 회차가 없어요.</p>
+          ) : (
+            view.submissions.map((s) => (
+              <div className="list-row" key={s.id}>
+                <div>
+                  <b>{s.examTitle}</b>
+                  <div className="meta">
+                    {s.submittedAt ? formatSubmittedAt(s.submittedAt) : "샘플 기록"}
+                    {s.needsReview ? " · 서답형 확인 중" : ""}
+                  </div>
+                </div>
+                <span className="dash-score">
+                  <b>{s.score}/{s.maxScore}점</b>
+                  <small>정답률 {s.maxScore ? Math.round((s.score / s.maxScore) * 1000) / 10 : 0}%</small>
+                </span>
+              </div>
+            ))
+          )}
+        </section>
+
+        <section className="card form-card">
+          <div className="detail-head">
+            <h3>선생님 리포트</h3>
+            <span>
+              <button
+                className="ghost-btn"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(view.report);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                }}
+              >
+                리포트 복사
+              </button>
+              {copied && <span className="copied">복사됐어요</span>}
+            </span>
+          </div>
+          <pre className="analysis-text">{view.report}</pre>
+        </section>
       </div>
     </div>
   );

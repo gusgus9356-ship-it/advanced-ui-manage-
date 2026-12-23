@@ -4,7 +4,7 @@ import {
   recentWrongs as sampleWrongs,
   students as sampleStudents,
 } from "@/lib/data";
-import type { DashboardData, StudentSummary } from "@/lib/types";
+import type { DashboardData, ParentSubmission, ParentViewData, StudentSummary } from "@/lib/types";
 import { getServiceClient, isLiveConfigured } from "./supabase";
 
 /**
@@ -59,6 +59,7 @@ export function sampleDashboard(): DashboardData {
       grade: s.grade,
       loginId: s.loginId,
       hasPassword: false,
+      hasParentCode: false,
       accuracy: s.accuracy,
       trend: s.trend,
       predicted: s.predicted,
@@ -110,9 +111,30 @@ async function selectAll(table: string, columns: string, order?: { column: strin
   return (data ?? []) as unknown as Row[];
 }
 
+/**
+ * 학생 목록 조회. parent_code_hash 컬럼(schema_v4.sql)이 아직 없으면
+ * 학부모 코드 발급 여부만 false로 두고 나머지는 그대로 동작하게 한다.
+ */
+async function selectStudents(): Promise<Row[]> {
+  try {
+    return await selectAll("students", "id,name,school,grade,login_id,password_hash,parent_code_hash", {
+      column: "id",
+      ascending: true,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("parent_code_hash")) {
+      return selectAll("students", "id,name,school,grade,login_id,password_hash", {
+        column: "id",
+        ascending: true,
+      });
+    }
+    throw err;
+  }
+}
+
 export async function liveDashboard(): Promise<DashboardData> {
   const [students, assessments, wrongs, exams, questions, submissions, subAnswers, analyses] = await Promise.all([
-    selectAll("students", "id,name,school,grade,login_id,password_hash", { column: "id", ascending: true }),
+    selectStudents(),
     selectAll("assessments", "id,student_id,title,score,max_score,taken_at", { column: "taken_at", ascending: true }),
     selectAll("wrong_answers", "id,student_id,qtype,topic,count,note,created_at", { column: "created_at", ascending: false }),
     selectAll("exams", "id,title,school,is_open,created_at", { column: "created_at", ascending: false }),
@@ -164,6 +186,7 @@ export async function liveDashboard(): Promise<DashboardData> {
       grade: String(s.grade || ""),
       loginId: String(s.login_id || ""),
       hasPassword: Boolean(s.password_hash),
+      hasParentCode: Boolean(s.parent_code_hash),
       accuracy: avg === null ? null : Math.round(avg),
       trend,
       predicted,
@@ -290,4 +313,77 @@ export function parentReport(data: DashboardData, studentId: number): string {
   }
   lines.push("", "다음 수업에서는 취약 유형 중심으로 보강하겠습니다.");
   return lines.join("\n");
+}
+
+/**
+ * 학부모 화면 데이터. 세션에 묶인 자녀 1명의 요약·최근 제출·리포트만 반환한다.
+ * 다른 학생 데이터는 응답에 포함하지 않는다.
+ */
+export async function parentViewData(studentId: number): Promise<ParentViewData | null> {
+  const data = await getDashboard();
+  const student = data.students.find((s) => s.id === studentId);
+  if (!student) return null;
+  const { loginId: _loginId, hasPassword: _hasPassword, hasParentCode: _hasParentCode, ...child } = student;
+
+  let submissions: ParentSubmission[];
+  if (data.mode === "live") {
+    // 대시보드 제출 목록(최근 30건)에서 자르면 자녀 기록이 밀릴 수 있어 직접 조회한다.
+    const db = getServiceClient();
+    const { data: rows, error } = await db
+      .from("submissions")
+      .select("id,exam_id,score,max_score,needs_review,submitted_at")
+      .eq("student_id", studentId)
+      .order("submitted_at", { ascending: false })
+      .limit(10);
+    if (error) throw new Error(`제출 기록 조회 실패: ${error.message}`);
+    const examIds = Array.from(new Set((rows ?? []).map((r) => Number(r.exam_id))));
+    const titles = new Map<number, string>();
+    if (examIds.length > 0) {
+      const { data: examRows } = await db.from("exams").select("id,title").in("id", examIds);
+      for (const e of examRows ?? []) titles.set(Number(e.id), String(e.title));
+    }
+    submissions = (rows ?? []).map((r) => ({
+      id: Number(r.id),
+      examTitle: titles.get(Number(r.exam_id)) ?? "회차",
+      score: Number(r.score),
+      maxScore: Number(r.max_score),
+      needsReview: Boolean(r.needs_review),
+      submittedAt: String(r.submitted_at),
+    }));
+  } else {
+    submissions = student.rounds
+      .map((score, i) => ({
+        id: i + 1,
+        examTitle: `샘플 회차 ${i + 1}`,
+        score,
+        maxScore: 100,
+        needsReview: false,
+        submittedAt: "",
+      }))
+      .reverse();
+  }
+
+  const scoped: DashboardData = {
+    ...data,
+    students: [student],
+    submissions: submissions.map((s) => ({
+      id: s.id,
+      examId: 0,
+      examTitle: s.examTitle,
+      studentId,
+      studentName: student.name,
+      score: s.score,
+      maxScore: s.maxScore,
+      needsReview: s.needsReview,
+      submittedAt: s.submittedAt,
+      pendingAnswers: [],
+    })),
+  };
+  return {
+    mode: data.mode,
+    student: child,
+    submissions,
+    report: parentReport(scoped, studentId),
+    analysis: data.analyses[studentId] ?? null,
+  };
 }
