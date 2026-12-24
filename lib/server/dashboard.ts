@@ -4,7 +4,7 @@ import {
   recentWrongs as sampleWrongs,
   students as sampleStudents,
 } from "@/lib/data";
-import type { DashboardData, ParentSubmission, ParentViewData, StudentSummary } from "@/lib/types";
+import type { DashboardData, ParentOpenExam, ParentSubmission, ParentViewData, StudentSummary } from "@/lib/types";
 import { getServiceClient, isLiveConfigured } from "./supabase";
 
 /**
@@ -84,6 +84,7 @@ export function sampleDashboard(): DashboardData {
       title: e.title,
       school: e.school,
       isOpen: e.status === "진행 중",
+      deadlineAt: null,
       questionCount: e.questions,
       submittedCount: e.submitted,
       totalStudents: e.total,
@@ -132,12 +133,26 @@ async function selectStudents(): Promise<Row[]> {
   }
 }
 
+/**
+ * 회차 조회. deadline_at 컬럼(schema_v6.sql)이 아직 없으면 마감일만 null로 두고 동작한다.
+ */
+export async function selectExams(columns = "id,title,school,is_open,created_at"): Promise<Row[]> {
+  try {
+    return await selectAll("exams", `${columns},deadline_at`, { column: "created_at", ascending: false });
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("deadline_at")) {
+      return selectAll("exams", columns, { column: "created_at", ascending: false });
+    }
+    throw err;
+  }
+}
+
 export async function liveDashboard(): Promise<DashboardData> {
   const [students, assessments, wrongs, exams, questions, submissions, subAnswers, analyses] = await Promise.all([
     selectStudents(),
     selectAll("assessments", "id,student_id,title,score,max_score,taken_at", { column: "taken_at", ascending: true }),
     selectAll("wrong_answers", "id,student_id,qtype,topic,count,note,created_at", { column: "created_at", ascending: false }),
-    selectAll("exams", "id,title,school,is_open,created_at", { column: "created_at", ascending: false }),
+    selectExams(),
     selectAll("exam_questions", "id,exam_id,label,answer,points"),
     selectAll("submissions", "id,exam_id,student_id,score,max_score,needs_review,submitted_at", { column: "submitted_at", ascending: false }),
     selectAll("submission_answers", "id,submission_id,question_id,answer,is_correct,earned,needs_review"),
@@ -252,6 +267,7 @@ export async function liveDashboard(): Promise<DashboardData> {
         title: String(e.title),
         school,
         isOpen: Boolean(e.is_open),
+        deadlineAt: e.deadline_at ? String(e.deadline_at) : null,
         questionCount: questionCountByExam.get(Number(e.id)) ?? 0,
         submittedCount: submittedByExam.get(Number(e.id))?.size ?? 0,
         totalStudents: total,
@@ -323,6 +339,7 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
   const { loginId: _loginId, hasPassword: _hasPassword, hasParentCode: _hasParentCode, ...child } = student;
 
   let submissions: ParentSubmission[];
+  let openExams: ParentOpenExam[] = [];
   if (data.mode === "live") {
     // 대시보드 제출 목록(최근 30건)에서 자르면 자녀 기록이 밀릴 수 있어 직접 조회한다.
     const db = getServiceClient();
@@ -330,8 +347,7 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
       .from("submissions")
       .select("id,exam_id,score,max_score,needs_review,submitted_at")
       .eq("student_id", studentId)
-      .order("submitted_at", { ascending: false })
-      .limit(10);
+      .order("submitted_at", { ascending: false });
     if (error) throw new Error(`제출 기록 조회 실패: ${error.message}`);
     const examIds = Array.from(new Set((rows ?? []).map((r) => Number(r.exam_id))));
     const titles = new Map<number, string>();
@@ -347,7 +363,22 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
       needsReview: Boolean(r.needs_review),
       submittedAt: String(r.submitted_at),
     }));
+    // 자녀 학교 대상 열린 회차 + 마감일 (제출 여부 포함)
+    const submittedExamIds = new Set((rows ?? []).map((r) => Number(r.exam_id)));
+    const examRows = await selectExams("id,title,school,is_open");
+    openExams = examRows
+      .filter((e) => Boolean(e.is_open) && (!e.school || !student.school || String(e.school) === student.school))
+      .map((e) => ({
+        id: Number(e.id),
+        title: String(e.title),
+        school: String(e.school || ""),
+        deadlineAt: e.deadline_at ? String(e.deadline_at) : null,
+        submitted: submittedExamIds.has(Number(e.id)),
+      }));
   } else {
+    openExams = data.exams
+      .filter((e) => e.isOpen)
+      .map((e) => ({ id: e.id, title: e.title, school: e.school, deadlineAt: e.deadlineAt, submitted: false }));
     submissions = student.rounds
       .map((score, i) => ({
         id: i + 1,
@@ -380,6 +411,7 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
     mode: data.mode,
     student: child,
     submissions,
+    openExams,
     report: parentReport(scoped, studentId),
     analysis: null, // 정답 노출 방지를 위해 학부모 응답에서 제외
   };

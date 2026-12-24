@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { answerKey, schools } from "@/lib/data";
-import type { DashboardData, ParentViewData, StudentExam, StudentSummary } from "@/lib/types";
+import type { DashboardData, ParentViewData, StudentExam, StudentStats, StudentSummary } from "@/lib/types";
 
 type View = "dashboard" | "overview" | "students" | "exams" | "prediction" | "stats" | "detail" | "settings";
 type Mode = "entry" | "teacher" | "student" | "parent";
@@ -237,6 +237,31 @@ function formatSubmittedAt(iso: string) {
   });
 }
 
+/** 마감 일시 표시. 임박(24시간 이내) 여부도 함께 반환한다. */
+function deadlineInfo(iso: string | null | undefined): { label: string; urgent: boolean; overdue: boolean } | null {
+  if (!iso) return null;
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return null;
+  const now = Date.now();
+  const time = new Date(t).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
+  const dayMs = 24 * 3600 * 1000;
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const dayDiff = Math.round((startOfDay(new Date(t)) - startOfDay(new Date(now))) / dayMs);
+  const dateLabel = new Date(t).toLocaleDateString("ko-KR", { month: "numeric", day: "numeric", weekday: "short" });
+  if (t < now) return { label: `마감 지남 (${dateLabel} ${time})`, urgent: false, overdue: true };
+  const when = dayDiff === 0 ? `오늘 ${time}` : dayDiff === 1 ? `내일 ${time}` : `${dateLabel} ${time} (D-${dayDiff})`;
+  return { label: `${when} 마감`, urgent: t - now <= dayMs, overdue: false };
+}
+
+/** ISO 일시를 datetime-local 입력값(로컬 시간)으로 변환 */
+function toLocalInput(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export default function Home() {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [data, setData] = useState<DashboardData | null>(null);
@@ -250,6 +275,31 @@ export default function Home() {
 
   const live = session?.mode === "live";
   const teacherReady = Boolean(session && (!live || session.teacherAuthed));
+
+  // 새로고침해도 보던 역할/화면 유지 (세션이 살아 있을 때만 복원)
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    if (!session || restored) return;
+    setRestored(true);
+    try {
+      const savedMode = window.localStorage.getItem("ui-mode") as Mode | null;
+      const savedView = window.localStorage.getItem("teacher-view") as View | null;
+      if (savedView) setView(savedView);
+      if (!savedMode || savedMode === "entry") return;
+      if (session.mode === "sample") { setMode(savedMode); return; }
+      if (savedMode === "teacher" && session.teacherAuthed) setMode("teacher");
+      else if (savedMode === "student" && session.student) setMode("student");
+      else if (savedMode === "parent" && session.parent) setMode("parent");
+    } catch { /* 저장소 접근 불가 시 무시 */ }
+  }, [session, restored]);
+
+  useEffect(() => {
+    if (!restored) return;
+    try {
+      window.localStorage.setItem("ui-mode", mode);
+      window.localStorage.setItem("teacher-view", view);
+    } catch { /* 무시 */ }
+  }, [mode, view, restored]);
 
   const loadSession = useCallback(async () => {
     const body = await fetchJson("/api/session");
@@ -1144,10 +1194,32 @@ function StudentsView({
                   {` · 학부모 코드 ${s.hasParentCode ? "발급됨" : "미발급"}`}
                   {s.accuracy !== null ? ` · 정답률 ${s.accuracy}%` : " · 기록 없음"}
                 </span>
-                {issued[s.id] && <span className="issued">임시 비밀번호: {issued[s.id]} (지금만 표시돼요)</span>}
+                {issued[s.id] && (
+                  <span className="issued">
+                    임시 비밀번호: {issued[s.id]} (지금만 표시돼요){" "}
+                    <button
+                      className="ghost-btn"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(issued[s.id]);
+                        setNotice(`${s.name} 임시 비밀번호를 복사했어요. 학생에게 전달하세요.`);
+                      }}
+                    >
+                      복사
+                    </button>
+                  </span>
+                )}
                 {issuedParentCodes[s.id] && (
                   <span className="issued">
-                    학부모 코드: {issuedParentCodes[s.id]} (지금만 표시돼요 · 학부모는 학생 아이디와 이 코드로 로그인해요)
+                    학부모 코드: {issuedParentCodes[s.id]} (지금만 표시돼요 · 학부모는 학생 아이디와 이 코드로 로그인해요){" "}
+                    <button
+                      className="ghost-btn"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(issuedParentCodes[s.id]);
+                        setNotice(`${s.name} 학부모 코드를 복사했어요.`);
+                      }}
+                    >
+                      복사
+                    </button>
                   </span>
                 )}
               </span>
@@ -1164,6 +1236,7 @@ function StudentsView({
                   <button
                     className="ghost-btn"
                     onClick={async () => {
+                      if (s.hasPassword && !window.confirm(`${s.name} 비밀번호를 초기화할까요?\n\n기존 비밀번호는 바로 무효가 되고, 임시 비밀번호가 새로 발급돼요. 학생은 다음 로그인 때 본인 비밀번호로 다시 바꿔야 해요.`)) return;
                       try {
                         const body = await fetchJson("/api/teacher/students/login-issue", {
                           method: "POST",
@@ -1182,6 +1255,7 @@ function StudentsView({
                   <button
                     className="ghost-btn"
                     onClick={async () => {
+                      if (s.hasParentCode && !window.confirm(`${s.name} 학부모 코드를 재발급할까요?\n\n기존 코드는 바로 무효가 돼요.`)) return;
                       try {
                         const body = await fetchJson("/api/teacher/students/parent-code", {
                           method: "POST",
@@ -1308,6 +1382,8 @@ function ExamsView({
   const [answerString, setAnswerString] = useState("");
   const [qtypes, setQtypes] = useState("");
   const [writtenCount, setWrittenCount] = useState(0);
+  const [deadline, setDeadline] = useState("");
+  const [deadlineEdits, setDeadlineEdits] = useState<Record<number, string>>({});
   const [writtenAnswers, setWrittenAnswers] = useState("");
   const [analysisBusy, setAnalysisBusy] = useState<number | null>(null);
   const [analysisResult, setAnalysisResult] = useState<Record<number, string>>({});
@@ -1364,14 +1440,20 @@ function ExamsView({
             try {
               const body = await fetchJson("/api/teacher/exams", {
                 method: "POST",
-                body: JSON.stringify({ title, school: examSchool, answerString, qtypes, writtenCount, writtenAnswers }),
+                body: JSON.stringify({ title, school: examSchool, answerString, qtypes, writtenCount, writtenAnswers, deadlineAt: deadline || null }),
               });
               setTitle("");
               setAnswerString("");
               setQtypes("");
               setWrittenCount(0);
               setWrittenAnswers("");
-              setNotice(`회차를 등록했어요 (${body.questionCount}문항).`);
+              setDeadline("");
+              setNotice(
+                `회차를 등록했어요 (${body.questionCount}문항).` +
+                  (deadline && body.deadlineSaved === false
+                    ? " 단, 마감일은 아직 저장할 수 없어요. Supabase에서 schema_v6.sql을 실행해주세요."
+                    : ""),
+              );
               await onChanged();
             } catch (err) {
               setNotice(err instanceof Error ? err.message : "등록하지 못했습니다.");
@@ -1388,6 +1470,10 @@ function ExamsView({
             <label className="inline-label">
               서답형 개수
               <input type="number" min={0} max={20} value={writtenCount} onChange={(e) => setWrittenCount(Number(e.target.value))} style={{ width: 80 }} />
+            </label>
+            <label className="inline-label">
+              마감 일시 (선택)
+              <input type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
             </label>
           </div>
           {writtenCount > 0 && (
@@ -1420,7 +1506,35 @@ function ExamsView({
               <div className="meta">
                 {exam.school || "전체 학교"} · {exam.questionCount}문항 · 제출 {exam.submittedCount}/{exam.totalStudents}명
                 {exam.totalStudents > exam.submittedCount ? ` · 미제출 ${exam.totalStudents - exam.submittedCount}명` : exam.totalStudents > 0 ? " · 전원 제출" : ""}
+                {(() => { const d = deadlineInfo(exam.deadlineAt); return d ? ` · ${d.label}` : ""; })()}
               </div>
+              {live && (
+                <span style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6, flexWrap: "wrap" }}>
+                  <input
+                    type="datetime-local"
+                    aria-label={`${exam.title} 마감 일시`}
+                    value={deadlineEdits[exam.id] ?? toLocalInput(exam.deadlineAt)}
+                    onChange={(e) => setDeadlineEdits((prev) => ({ ...prev, [exam.id]: e.target.value }))}
+                  />
+                  <button
+                    className="ghost-btn"
+                    onClick={async () => {
+                      try {
+                        await fetchJson("/api/teacher/exams", {
+                          method: "PATCH",
+                          body: JSON.stringify({ examId: exam.id, deadlineAt: deadlineEdits[exam.id] ?? exam.deadlineAt ?? null }),
+                        });
+                        setNotice("마감일을 저장했어요.");
+                        await onChanged();
+                      } catch (err) {
+                        setNotice(err instanceof Error ? err.message : "마감일을 저장하지 못했습니다.");
+                      }
+                    }}
+                  >
+                    마감일 저장
+                  </button>
+                </span>
+              )}
               <span className="bar-track dash-bar">
                 <span
                   className="bar-fill"
@@ -1541,6 +1655,45 @@ function ExamsView({
   );
 }
 
+/** 답안 임시저장 (브라우저 로컬, 학생+회차 단위 키라 다른 학생과 섞이지 않음) */
+function draftKey(studentId: number, examId: number) {
+  return `exam-draft:${studentId}:${examId}`;
+}
+function loadDraft(studentId: number, examId: number): { answers: Record<number, string>; savedAt: string } | null {
+  try {
+    const raw = window.localStorage.getItem(draftKey(studentId, examId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { answers?: Record<string, string>; savedAt?: string };
+    if (!parsed.answers) return null;
+    return {
+      answers: Object.fromEntries(Object.entries(parsed.answers).map(([k, v]) => [Number(k), String(v)])),
+      savedAt: String(parsed.savedAt ?? ""),
+    };
+  } catch {
+    return null;
+  }
+}
+function saveDraft(studentId: number, examId: number, answers: Record<number, string>) {
+  try {
+    window.localStorage.setItem(
+      draftKey(studentId, examId),
+      JSON.stringify({ answers, savedAt: new Date().toISOString() }),
+    );
+  } catch { /* 저장소 가득 참 등 무시 */ }
+}
+function clearDraft(studentId: number, examId: number) {
+  try { window.localStorage.removeItem(draftKey(studentId, examId)); } catch { /* 무시 */ }
+}
+function clearStudentDrafts(studentId: number) {
+  try {
+    const prefix = `exam-draft:${studentId}:`;
+    for (let i = window.localStorage.length - 1; i >= 0; i--) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith(prefix)) window.localStorage.removeItem(key);
+    }
+  } catch { /* 무시 */ }
+}
+
 function StudentMode({
   live,
   initialStudent,
@@ -1568,6 +1721,8 @@ function StudentMode({
   const [pwConfirm, setPwConfirm] = useState("");
   const [pwError, setPwError] = useState("");
   const [pwNotice, setPwNotice] = useState("");
+  const [draftNotice, setDraftNotice] = useState("");
+  const [stats, setStats] = useState<StudentStats | null>(null);
   const [result, setResult] = useState<null | {
     score: number;
     maxScore: number;
@@ -1581,6 +1736,7 @@ function StudentMode({
       title: "기말 대비 실전모의고사 (샘플)",
       school: "",
       isOpen: true,
+      deadlineAt: null,
       alreadySubmitted: false,
       submission: null,
       questions: answerKey.map((_, i) => ({
@@ -1601,6 +1757,14 @@ function StudentMode({
   }, []);
 
   useEffect(() => {
+    if (student && !exam && !stats && !(live && student.mustChangePassword)) {
+      fetchJson("/api/student/stats")
+        .then((body) => setStats(body.stats as StudentStats))
+        .catch(() => undefined);
+    }
+  }, [student, exam, stats, live]);
+
+  useEffect(() => {
     if (live && student && !exams && !exam) {
       loadExams().catch((err) => {
         if ((err as { status?: number })?.status === 401) {
@@ -1616,11 +1780,22 @@ function StudentMode({
 
   const startExam = (next: StudentExam) => {
     setExam(next);
-    setAnswers(
-      next.submission
-        ? Object.fromEntries(Object.entries(next.submission.answers).map(([k, v]) => [Number(k), v]))
-        : {},
-    );
+    const editable = !next.submission || next.submission.editable;
+    const draft = editable && student ? loadDraft(student.id, next.id) : null;
+    const draftCount = draft ? Object.values(draft.answers).filter((v) => String(v).trim() !== "").length : 0;
+    if (draft && draftCount > 0) {
+      setAnswers(draft.answers);
+      setDraftNotice(
+        `임시저장된 답안을 불러왔어요${draft.savedAt ? ` (${formatSubmittedAt(draft.savedAt)} 저장)` : ""}. 이어서 입력하세요.`,
+      );
+    } else {
+      setAnswers(
+        next.submission
+          ? Object.fromEntries(Object.entries(next.submission.answers).map(([k, v]) => [Number(k), v]))
+          : {},
+      );
+      setDraftNotice("");
+    }
     setReadOnly(Boolean(next.submission && !next.submission.editable));
     setCurrent(0);
     setConfirming(false);
@@ -1632,6 +1807,13 @@ function StudentMode({
     ? exam.questions.filter((q) => String(answers[q.id] ?? "").trim() !== "").length
     : 0;
   const unanswered = exam ? exam.questions.length - answeredCount : 0;
+
+  // 입력 중 자동 임시저장 (제출 전, 수정 가능한 회차만)
+  useEffect(() => {
+    if (!exam || !student || readOnly || result) return;
+    if (answeredCount === 0) return;
+    saveDraft(student.id, exam.id, answers);
+  }, [answers, exam, student, readOnly, result, answeredCount]);
 
   const changePassword = async () => {
     setPwError("");
@@ -1668,6 +1850,8 @@ function StudentMode({
           needsReview: false,
         }));
         const correct = details.filter((d) => d.isCorrect).length;
+        if (student) clearDraft(student.id, exam.id);
+        setDraftNotice("");
         setResult({
           score: Math.round((correct / exam.questions.length) * 100),
           maxScore: 100,
@@ -1680,6 +1864,9 @@ function StudentMode({
         method: "POST",
         body: JSON.stringify({ examId: exam.id, answers }),
       });
+      if (student) clearDraft(student.id, exam.id);
+      setDraftNotice("");
+      setStats(null);
       setResult({
         score: Number(body.score),
         maxScore: Number(body.maxScore),
@@ -1745,6 +1932,7 @@ function StudentMode({
               {error && <div className="warn">{error}</div>}
               <button className="full-btn" type="submit">로그인</button>
             </form>
+            <p className="login-hint">비밀번호를 잊었으면 선생님께 재발급을 요청하세요.<br />선생님이 임시 비밀번호를 새로 발급해 드려요.</p>
             {!live && (
               <p className="login-hint">샘플 모드라 아무 값이나 넣어도 답안 화면으로 넘어가요.<br />환경변수를 등록하면 실제 학생 계정으로 인증합니다.</p>
             )}
@@ -1805,6 +1993,11 @@ function StudentMode({
               <small>{exam.school ? `${exam.school} · ` : ""}{exam.title}</small>
               <h1>{readOnly ? "내 답안 확인" : exam.submission ? "답안 수정" : "답안 입력"}</h1>
             </div>
+            {(() => { const d = deadlineInfo(exam.deadlineAt); return d && exam.isOpen ? (
+              <div className={d.urgent || d.overdue ? "warn" : "notice"}>{d.label}{d.urgent ? " · 마감 임박이에요" : ""}</div>
+            ) : null; })()}
+            {draftNotice && !readOnly && <div className="notice">{draftNotice}</div>}
+            {!readOnly && <p className="meta">입력한 답은 이 기기에 자동 임시저장돼요. 새로고침해도 이어서 입력할 수 있어요.</p>}
             {exam.submission && (
               <div className="notice">
                 {formatSubmittedAt(exam.submission.submittedAt)} 제출 · {exam.submission.score}/{exam.submission.maxScore}점
@@ -1994,6 +2187,7 @@ function StudentMode({
                       {e.submission
                         ? ` · ${formatSubmittedAt(e.submission.submittedAt)} 제출 · ${e.submission.score}/${e.submission.maxScore}점${e.submission.needsReview ? " · 서술형 확인 중" : ""}`
                         : e.isOpen ? "" : " · 마감"}
+                      {(() => { const d = deadlineInfo(e.deadlineAt); return d && e.isOpen ? ` · ${d.label}` : ""; })()}
                     </small>
                   </span>
                   <span className={`status ${e.alreadySubmitted ? "done" : ""}`}>
@@ -2004,6 +2198,45 @@ function StudentMode({
                 </button>
               ))
             )}
+            {stats && (
+              <section className="card form-card" style={{ marginTop: 18 }}>
+                <h3>내 기록{stats.mode === "sample" ? " (샘플)" : ""}</h3>
+                {stats.rounds.length === 0 ? (
+                  <p className="empty-note">아직 제출한 회차가 없어요. 회차를 제출하면 점수 추이가 여기에 쌓여요.</p>
+                ) : (
+                  <>
+                    <p className="meta">
+                      기록 {stats.rounds.length}건
+                      {stats.averageRate !== null ? ` · 평균 정답률 ${stats.averageRate}%` : ""}
+                      {stats.wrongTotal > 0 ? ` · 누적 오답 ${stats.wrongTotal}문항` : ""}
+                    </p>
+                    <LineChart data={stats.rounds.map((r) => r.rate)} />
+                    {stats.wrongTypes.length > 0 && (
+                      <>
+                        <h3 style={{ marginTop: 14 }}>유형별 오답</h3>
+                        {stats.wrongTypes.map((t) => (
+                          <div className="type-bar" key={t.label}>
+                            <span>{t.label}</span>
+                            <span className="bar-track">
+                              <span
+                                className="bar-fill"
+                                style={{
+                                  display: "block",
+                                  width: `${Math.round((t.count / Math.max(1, stats.wrongTypes[0].count)) * 100)}%`,
+                                  background: "#f43f5e",
+                                }}
+                              />
+                            </span>
+                            <b>{t.count}문항</b>
+                          </div>
+                        ))}
+                        <p className="empty-note">오답이 많은 유형부터 복습해 보세요. 틀린 문항은 각 회차 답안 확인에서 볼 수 있어요.</p>
+                      </>
+                    )}
+                  </>
+                )}
+              </section>
+            )}
             {live && (
               <button className="ghost-btn full-ghost" onClick={() => { setShowPwForm(true); setPwNotice(""); setPwError(""); }}>
                 비밀번호 변경
@@ -2012,8 +2245,10 @@ function StudentMode({
             <button
               className="ghost-btn full-ghost"
               onClick={async () => {
+                if (student) clearStudentDrafts(student.id);
                 if (live) await fetchJson("/api/student/logout", { method: "POST" }).catch(() => undefined);
                 setStudent(null);
+                setStats(null);
                 setExams(null);
                 await onSessionChange();
               }}
@@ -2110,6 +2345,7 @@ function ParentMode({
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<ParentViewData | null>(null);
   const [copied, setCopied] = useState(false);
+  const [showAllSubmissions, setShowAllSubmissions] = useState(false);
 
   const loadView = useCallback(async () => {
     const body = await fetchJson("/api/parent/me");
@@ -2192,6 +2428,7 @@ function ParentMode({
             {error && <div className="warn">{error}</div>}
             <button className="full-btn" type="submit" disabled={busy}>{busy ? "확인 중…" : "자녀 리포트 보기"}</button>
           </form>
+          <p className="login-hint">학부모 코드를 잊었으면 선생님께 재발급을 요청하세요.<br />재발급하면 이전 코드는 무효가 돼요.</p>
           {!live && (
             <p className="login-hint">샘플 모드라 아무 값이나 넣어도 예시 리포트로 넘어가요.<br />실제 데이터에서는 선생님이 발급한 코드가 필요해요.</p>
           )}
@@ -2284,12 +2521,35 @@ function ParentMode({
           </section>
         </div>
 
+        {view.openExams.length > 0 && (
+          <section className="card list-card">
+            <h3 className="parent-section-title">진행 중인 회차</h3>
+            {view.openExams.map((e) => {
+              const d = deadlineInfo(e.deadlineAt);
+              return (
+                <div className="list-row" key={e.id}>
+                  <div>
+                    <b>{e.title}</b>
+                    <div className="meta">
+                      {e.school || "전체 학교"}
+                      {d ? ` · ${d.label}` : " · 마감일 미정"}
+                    </div>
+                  </div>
+                  <span className={`tag ${e.submitted ? "gray" : d?.urgent || d?.overdue ? "red" : "gray"}`}>
+                    {e.submitted ? "제출 완료" : d?.overdue ? "마감 지남 · 미제출" : d?.urgent ? "마감 임박 · 미제출" : "미제출"}
+                  </span>
+                </div>
+              );
+            })}
+          </section>
+        )}
+
         <section className="card list-card">
           <h3 className="parent-section-title">최근 제출 회차</h3>
           {view.submissions.length === 0 ? (
             <p className="empty-note">아직 제출한 회차가 없어요.</p>
           ) : (
-            view.submissions.map((s) => (
+            (showAllSubmissions ? view.submissions : view.submissions.slice(0, 10)).map((s) => (
               <div className="list-row" key={s.id}>
                 <div>
                   <b>{s.examTitle}</b>
@@ -2304,6 +2564,13 @@ function ParentMode({
                 </span>
               </div>
             ))
+          )}
+          {view.submissions.length > 10 && (
+            <button className="ghost-btn full-ghost" onClick={() => setShowAllSubmissions((v) => !v)}>
+              {showAllSubmissions
+                ? "최근 10건만 보기"
+                : `전체 ${view.submissions.length}건 보기 (더보기)`}
+            </button>
           )}
         </section>
 

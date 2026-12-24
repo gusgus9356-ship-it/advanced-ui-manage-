@@ -29,6 +29,8 @@ export interface ExamSummary {
   title: string;
   school: string;
   isOpen: boolean;
+  /** 마감 일시(ISO). schema_v6.sql 실행 전이거나 미설정이면 null */
+  deadlineAt: string | null;
   questionCount: number;
   submittedCount: number;
   totalStudents: number;
@@ -88,12 +90,31 @@ export interface ParentSubmission {
   submittedAt: string;
 }
 
+export interface ParentOpenExam {
+  id: number;
+  title: string;
+  school: string;
+  deadlineAt: string | null;
+  submitted: boolean;
+}
+
 export interface ParentViewData {
   mode: "sample" | "live";
   student: ParentStudentSummary;
   submissions: ParentSubmission[];
+  /** 자녀 학교 대상 열린 회차 (마감 표시용) */
+  openExams: ParentOpenExam[];
   report: string;
   analysis: string | null;
+}
+
+/** 학생 본인 누적 기록. 정답 데이터는 포함하지 않는다. */
+export interface StudentStats {
+  mode: "sample" | "live";
+  rounds: { title: string; rate: number; score: number; maxScore: number; takenAt: string }[];
+  wrongTypes: { label: string; count: number }[];
+  wrongTotal: number;
+  averageRate: number | null;
 }
 
 export interface StudentSubmissionDetail {
@@ -113,6 +134,7 @@ export interface StudentExam {
   title: string;
   school: string;
   isOpen: boolean;
+  deadlineAt: string | null;
   questions: StudentExamQuestion[];
   alreadySubmitted: boolean;
   submission: {

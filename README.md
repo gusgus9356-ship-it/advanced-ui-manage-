@@ -56,6 +56,9 @@ Vercel 프로젝트 → **Settings → Environment Variables**에서 아래를 �
 학부모 코드 발급에는 `parent_code_hash` 컬럼이 필요하니, 이 저장소의
 `supabase/schema_v4.sql`을 Supabase SQL Editor에서 한 번 실행하세요.
 실행 전에도 선생님/학생 화면은 그대로 동작하고, 학부모 코드 발급만 안내 메시지로 막힙니다.
+학생 첫 로그인 비밀번호 강제 변경에는 `supabase/schema_v5.sql`(`must_change_password`),
+회차 마감일 표시에는 `supabase/schema_v6.sql`(`exams.deadline_at`)을 실행하세요.
+둘 다 실행 전에도 기존 기능은 동작하고, 해당 기능만 비활성/안내로 처리됩니다.
 
 ## 로컬 실행
 

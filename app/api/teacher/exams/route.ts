@@ -38,12 +38,28 @@ export async function POST(request: Request) {
   const writtenPoints = Number(body.writtenPoints ?? 5) || 5;
   const writtenAnswers = String(body.writtenAnswers ?? "").split("\n").map((a) => a.trim());
 
+  const deadlineRaw = String(body.deadlineAt ?? "").trim();
+  const deadlineAt = deadlineRaw && !Number.isNaN(new Date(deadlineRaw).getTime())
+    ? new Date(deadlineRaw).toISOString()
+    : null;
+
   const db = getServiceClient();
-  const { data: exam, error: examError } = await db
+  let deadlineSaved = Boolean(deadlineAt);
+  let insert = await db
     .from("exams")
-    .insert({ title, school, is_open: body.isOpen !== false })
+    .insert({ title, school, is_open: body.isOpen !== false, ...(deadlineAt ? { deadline_at: deadlineAt } : {}) })
     .select("id")
     .single();
+  if (insert.error && deadlineAt && insert.error.message.includes("deadline_at")) {
+    // schema_v6.sql 실행 전: 마감일 없이 회차만 등록하고 클라이언트에 알린다
+    deadlineSaved = false;
+    insert = await db
+      .from("exams")
+      .insert({ title, school, is_open: body.isOpen !== false })
+      .select("id")
+      .single();
+  }
+  const { data: exam, error: examError } = insert;
   if (examError || !exam) return jsonError(`회차 등록 실패: ${examError?.message ?? "알 수 없는 오류"}`, 500);
 
   const questions = [
@@ -71,10 +87,10 @@ export async function POST(request: Request) {
     await db.from("exams").delete().eq("id", exam.id);
     return jsonError(`문항 등록 실패: ${qError.message}`, 500);
   }
-  return NextResponse.json({ ok: true, examId: exam.id, questionCount: questions.length });
+  return NextResponse.json({ ok: true, examId: exam.id, questionCount: questions.length, deadlineSaved });
 }
 
-/** 회차 열기/닫기 */
+/** 회차 열기/닫기, 마감일 설정 */
 export async function PATCH(request: Request) {
   const denied = await requireTeacher();
   if (denied) return denied;
@@ -82,10 +98,19 @@ export async function PATCH(request: Request) {
   const body = await readJson(request);
   const examId = Number(body.examId);
   if (!examId) return jsonError("examId가 필요합니다.");
-  const { error } = await getServiceClient()
-    .from("exams")
-    .update({ is_open: Boolean(body.isOpen) })
-    .eq("id", examId);
-  if (error) return jsonError(`회차 상태 변경 실패: ${error.message}`, 500);
+  const update: Record<string, unknown> = {};
+  if (typeof body.isOpen === "boolean") update.is_open = body.isOpen;
+  if ("deadlineAt" in body) {
+    const raw = String(body.deadlineAt ?? "").trim();
+    update.deadline_at = raw && !Number.isNaN(new Date(raw).getTime()) ? new Date(raw).toISOString() : null;
+  }
+  if (Object.keys(update).length === 0) return jsonError("변경할 내용이 없습니다.");
+  const { error } = await getServiceClient().from("exams").update(update).eq("id", examId);
+  if (error) {
+    if (error.message.includes("deadline_at")) {
+      return jsonError("마감일 컬럼이 아직 없어요. Supabase에서 schema_v6.sql을 먼저 실행해주세요.", 409);
+    }
+    return jsonError(`회차 상태 변경 실패: ${error.message}`, 500);
+  }
   return NextResponse.json({ ok: true });
 }

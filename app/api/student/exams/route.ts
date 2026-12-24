@@ -21,8 +21,19 @@ export async function GET() {
   const { data: student } = await db.from("students").select("id,school").eq("id", studentId).maybeSingle();
   if (!student) return jsonError("학생 정보를 찾을 수 없습니다.", 404);
 
-  const [{ data: exams, error }, { data: submissions }] = await Promise.all([
-    db.from("exams").select("id,title,school,is_open").order("created_at", { ascending: false }),
+  // deadline_at(schema_v6.sql)이 아직 없으면 마감일 없이 조회한다
+  let examsQuery = await db
+    .from("exams")
+    .select("id,title,school,is_open,deadline_at")
+    .order("created_at", { ascending: false });
+  if (examsQuery.error && examsQuery.error.message.includes("deadline_at")) {
+    examsQuery = await db
+      .from("exams")
+      .select("id,title,school,is_open")
+      .order("created_at", { ascending: false }) as typeof examsQuery;
+  }
+  const { data: exams, error } = examsQuery;
+  const [{ data: submissions }] = await Promise.all([
     db
       .from("submissions")
       .select("id,exam_id,score,max_score,needs_review,submitted_at")
@@ -87,6 +98,9 @@ export async function GET() {
         title: String(e.title),
         school: String(e.school || ""),
         isOpen: Boolean(e.is_open),
+        deadlineAt: (e as { deadline_at?: string | null }).deadline_at
+          ? String((e as { deadline_at?: string | null }).deadline_at)
+          : null,
         alreadySubmitted: Boolean(sub),
         questions: examQuestions.map((q) => ({
           id: Number(q.id),
