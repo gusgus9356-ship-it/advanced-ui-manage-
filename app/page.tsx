@@ -1493,7 +1493,7 @@ function ExamsView({
               <input type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
             </label>
             <span className="deadline-presets">
-              {([["다음 월요일", 1], ["다음 목요일", 4], ["다음 토요일", 6]] as const).map(([label, weekday]) => (
+              {([["학원 · 다음 화요일", 2], ["학원 · 다음 토요일", 6], ["과외 · 다음 월요일", 1], ["과외 · 다음 목요일", 4]] as const).map(([label, weekday]) => (
                 <button
                   key={label}
                   type="button"
