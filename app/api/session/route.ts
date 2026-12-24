@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { parentSessionStudentId, studentSessionId, teacherSession } from "@/lib/server/auth";
 import { isLiveConfigured, missingEnv } from "@/lib/server/supabase";
 import { getServiceClient } from "@/lib/server/supabase";
+import { isTelegramConfigured } from "@/lib/server/telegram";
 
 export const dynamic = "force-dynamic";
 
@@ -39,5 +40,6 @@ export async function GET() {
     student,
     parent,
     aiConfigured: Boolean(process.env.ANTHROPIC_API_KEY),
+    telegramConfigured: isTelegramConfigured(),
   });
 }

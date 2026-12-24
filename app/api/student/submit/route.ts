@@ -3,6 +3,7 @@ import { studentSessionId } from "@/lib/server/auth";
 import { gradeSubmission } from "@/lib/server/grading";
 import { jsonError, readJson } from "@/lib/server/http";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
+import { notifyTelegramSubmission } from "@/lib/server/telegram";
 
 export const dynamic = "force-dynamic";
 
@@ -83,7 +84,7 @@ export async function POST(request: Request) {
       needs_review: graded.needsReview,
       assessment_id: assessment.id,
     })
-    .select("id")
+    .select("id,submitted_at")
     .single();
   if (sError || !submission) return jsonError(`제출 저장 실패: ${sError?.message ?? ""}`, 500);
 
@@ -117,6 +118,17 @@ export async function POST(request: Request) {
     const { error: wError } = await db.from("wrong_answers").insert(wrongRows);
     if (wError) return jsonError(`오답 저장 실패: ${wError.message}`, 500);
   }
+
+  // 알림 실패가 제출 실패로 이어지지 않게 내부에서 모두 흡수한다.
+  await notifyTelegramSubmission({
+    db,
+    studentId,
+    examTitle: String(exam.title),
+    score: graded.score,
+    maxScore: graded.maxScore,
+    needsReview: graded.needsReview,
+    submittedAt: submission.submitted_at ? String(submission.submitted_at) : null,
+  });
 
   return NextResponse.json({
     ok: true,

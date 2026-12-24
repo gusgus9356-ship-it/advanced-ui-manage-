@@ -18,6 +18,9 @@ Streamlit 학생 관리 앱(`~/student-manager`)의 Next.js 버전입니다.
     정답 인정/불인정을 반영할 수 있습니다.
   - 오답 분석: `ANTHROPIC_API_KEY`가 있으면 Claude 분석을 `wrong_analyses`에 저장하고,
     없으면 안내만 표시합니다(가짜 분석 저장 안 함).
+  - 텔레그램 제출 알림: `TELEGRAM_BOT_TOKEN`과 `TELEGRAM_CHAT_ID`가 있으면 학생 답안
+    제출 성공 직후 선생님 텔레그램으로 학생·회차·점수·서답 확인 대기 여부를 보냅니다.
+    둘 중 하나라도 없으면 알림만 건너뛰고 제출은 그대로 동작합니다.
   - 학부모 리포트: 학생 상세 화면에서 카톡 복사 붙여넣기용 텍스트를 생성합니다.
   - 학부모 페이지: 진입 화면에서 선생님/학생/학부모 역할을 고릅니다. 선생님이 학생 관리에서
     학생별 학부모 코드(XXXX-XXXX)를 발급하면(한 번만 표시, DB에는 PBKDF2 해시만 저장),
@@ -44,7 +47,9 @@ Vercel 프로젝트 → **Settings → Environment Variables**에서 아래를 �
 | 4 | `ANTHROPIC_API_KEY` | Anthropic API 키 | 오답 분석용. 크레딧이 있어야 동작합니다 |
 
 선택 변수: `SESSION_SECRET`(세션 서명 키, 없으면 `TEACHER_PASSWORD` 사용),
-`ANTHROPIC_MODEL`(기본값 `claude-sonnet-4-5`).
+`ANTHROPIC_MODEL`(기본값 `claude-sonnet-4-5`),
+`TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID`(답안 제출 텔레그램 알림용. BotFather에서 봇을
+만들고 봇에게 `/start`를 보낸 뒤 chat_id를 확인해 Vercel에만 입력하세요).
 
 전제: Supabase 프로젝트에 전체 스키마(`~/student-manager/supabase/schema.sql`, v3 포함)가
 실행돼 있어야 합니다. 학생 로그인 발급에는 `login_id`/`password_hash` 컬럼(schema_v3)이 필요합니다.

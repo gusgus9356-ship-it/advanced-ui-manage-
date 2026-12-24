@@ -14,6 +14,7 @@ interface SessionInfo {
   student: { id: number; name: string; school: string } | null;
   parent: { id: number; name: string; school: string } | null;
   aiConfigured: boolean;
+  telegramConfigured: boolean;
 }
 
 const nav: { key: View; label: string; icon: string }[] = [
@@ -956,6 +957,10 @@ export default function Home() {
                   <div className="list-row">
                     <div><b>AI 오답 분석</b><div className="meta">ANTHROPIC_API_KEY를 Vercel 환경변수에 넣으면 활성화돼요.</div></div>
                     <span className={`status ${session.aiConfigured ? "done" : ""}`}>{session.aiConfigured ? "연결됨" : "키 없음"}</span>
+                  </div>
+                  <div className="list-row">
+                    <div><b>텔레그램 제출 알림</b><div className="meta">학생이 답안을 제출하면 텔레그램 봇으로 알려요. TELEGRAM_BOT_TOKEN과 TELEGRAM_CHAT_ID를 Vercel 환경변수에 넣으면 활성화돼요.</div></div>
+                    <span className={`status ${session.telegramConfigured ? "done" : ""}`}>{session.telegramConfigured ? "연결됨" : "설정 필요"}</span>
                   </div>
                   {live && (
                     <div className="list-row">
