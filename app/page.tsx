@@ -52,22 +52,31 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
   );
 }
 
-function KpiMiniChart({ variant }: { variant: "bars" | "up" | "down" }) {
-  if (variant === "bars") {
+function KpiMiniChart({ values, kind }: { values: number[]; kind: "bars" | "line" }) {
+  const clean = values.filter((v) => Number.isFinite(v));
+  if (clean.length === 0) return null;
+  if (kind === "bars") {
+    const max = Math.max(...clean, 1);
+    const shown = clean.slice(0, 6);
+    const bw = 64 / shown.length;
     return (
       <svg className="kpi-chart" viewBox="0 0 64 36" aria-hidden="true">
-        {[12, 22, 30, 18].map((h, i) => (
-          <rect key={i} x={4 + i * 15} y={34 - h} width="8" height={h} rx="2.5" fill={i === 2 ? "#4f46e5" : "#c7d2fe"} />
-        ))}
+        {shown.map((v, i) => {
+          const h = Math.max(3, (v / max) * 30);
+          return <rect key={i} x={i * bw + 2} y={34 - h} width={Math.max(4, bw - 5)} height={h} rx="2.5" fill={v === max ? "#4f46e5" : "#c7d2fe"} />;
+        })}
       </svg>
     );
   }
-  const points = variant === "up" ? "2,30 16,24 28,27 42,14 54,18 62,6" : "2,8 16,14 28,11 42,22 54,20 62,30";
-  const color = variant === "up" ? "#10b981" : "#94a3b8";
+  if (clean.length < 2) return null;
+  const min = Math.min(...clean);
+  const max = Math.max(...clean);
+  const points = clean.map((v, i) => `${2 + (i / (clean.length - 1)) * 60},${30 - ((v - min) / Math.max(1, max - min)) * 24}`).join(" ");
+  const rising = clean[clean.length - 1] >= clean[0];
+  const color = rising ? "#10b981" : "#e11d48";
   return (
     <svg className="kpi-chart" viewBox="0 0 64 36" aria-hidden="true">
       <polyline points={points} fill="none" stroke={color} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-      <path d={variant === "up" ? "M54 5h8v8" : "M54 31h8v-8"} fill="none" stroke={color} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -203,6 +212,14 @@ export default function Home() {
     }
   }, [mode, teacherReady, data, loadDashboard]);
 
+  useEffect(() => {
+    if (mode !== "teacher" || !teacherReady || !data) return;
+    const timer = setInterval(() => {
+      loadDashboard().catch(() => undefined);
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [mode, teacherReady, Boolean(data), loadDashboard]);
+
   const refresh = useCallback(async () => {
     setNotice("");
     await loadDashboard();
@@ -265,13 +282,24 @@ export default function Home() {
     .sort((a, b) => a.value - b.value);
   const recordedStudents = students.filter((s) => s.accuracy !== null);
   const distribution = [
-    { label: "90% 이상", count: recordedStudents.filter((s) => (s.accuracy ?? 0) >= 90).length },
-    { label: "80~89%", count: recordedStudents.filter((s) => (s.accuracy ?? 0) >= 80 && (s.accuracy ?? 0) < 90).length },
-    { label: "70~79%", count: recordedStudents.filter((s) => (s.accuracy ?? 0) >= 70 && (s.accuracy ?? 0) < 80).length },
-    { label: "60~69%", count: recordedStudents.filter((s) => (s.accuracy ?? 0) >= 60 && (s.accuracy ?? 0) < 70).length },
-    { label: "60% 미만", count: recordedStudents.filter((s) => (s.accuracy ?? 0) < 60).length },
+    { label: "90% 이상", color: "#047857", count: recordedStudents.filter((s) => (s.accuracy ?? 0) >= 90).length },
+    { label: "80~89%", color: "#10b981", count: recordedStudents.filter((s) => (s.accuracy ?? 0) >= 80 && (s.accuracy ?? 0) < 90).length },
+    { label: "70~79%", color: "#f59e0b", count: recordedStudents.filter((s) => (s.accuracy ?? 0) >= 70 && (s.accuracy ?? 0) < 80).length },
+    { label: "60~69%", color: "#f97316", count: recordedStudents.filter((s) => (s.accuracy ?? 0) >= 60 && (s.accuracy ?? 0) < 70).length },
+    { label: "60% 미만", color: "#e11d48", count: recordedStudents.filter((s) => (s.accuracy ?? 0) < 60).length },
   ];
   const noRecordCount = students.length - recordedStudents.length;
+  // KPI 미니 차트용 실제 데이터 (학교별 학생 수 / 회차별 평균 정답률 / 학생별 오답·예상점수)
+  const schoolCounts = schoolNames.map((name) => students.filter((st) => (st.school || "학교 미입력") === name).length);
+  const maxRounds = Math.max(0, ...filtered.map((st) => st.rounds.length));
+  const roundAverages = Array.from({ length: maxRounds }, (_, i) => {
+    const vals = filtered.map((st) => st.rounds[i]).filter((v) => typeof v === "number");
+    return vals.length ? Math.round(vals.reduce((a, v) => a + v, 0) / vals.length) : 0;
+  }).filter((v) => v > 0);
+  const pendingCount = live ? data?.banner.pending ?? 0 : (data?.submissions ?? []).filter((sub) => sub.needsReview).length;
+  const recentCount = live
+    ? data?.banner.recent ?? 0
+    : (data?.submissions ?? []).filter((sub) => Date.now() - new Date(sub.submittedAt).getTime() < 7 * 24 * 3600 * 1000).length;
 
   if (!session) {
     return (
@@ -406,8 +434,8 @@ export default function Home() {
                   <div className="head-actions">
                     <span className="data-mode">{live ? "실제 데이터" : "샘플 데이터"}</span>
                     <button className="icon-btn" aria-label="새로고침" onClick={() => refresh().catch((e) => setNotice(String(e.message ?? e)))}><Icon name="refresh" size={18} /></button>
-                    <button className="icon-btn has-dot" aria-label="채점 확인 대기 보기" onClick={() => setView("exams")}><Icon name="bell" size={19} /></button>
-                    <button className="icon-btn" aria-label="설정" onClick={() => setView("settings")}><Icon name="help" size={19} /></button>
+                    <button className={`icon-btn ${pendingCount > 0 ? "has-dot" : ""}`} aria-label="채점 확인 대기 보기" onClick={() => setView("exams")}><Icon name="bell" size={19} /></button>
+                    <button className="icon-btn" aria-label="설정" onClick={() => setView("settings")}><Icon name="gear" size={19} /></button>
                     <span className="avatar head-avatar">권</span>
                   </div>
                 </div>
@@ -415,30 +443,38 @@ export default function Home() {
                 <section className="banner">
                   <div className="banner-title">
                     <h2><Icon name="calendar" size={20} /> 오늘 할 일</h2>
-                    <span className="live-pill">실시간 업데이트</span>
+                    <span className="live-pill">1분마다 자동 갱신</span>
                     <button className="banner-go" onClick={() => setView("exams")}>바로 가기 →</button>
                   </div>
                   <div className="banner-grid">
-                    <div className="banner-stat">
-                      <small>채점 확인 대기</small><b>{data.banner.pending}건</b>
-                      <span>{data.banner.pending > 0 ? "서답형 확인이 필요해요" : "처리할 항목이 없어요"}</span>
-                    </div>
-                    <div className="banner-stat">
-                      <small>집중 케어</small><b>{data.banner.care}명</b>
-                      <span>{careStudents.length > 0 ? `${careStudents[0].name} 학생 집중 관리 필요` : "집중 관리 대상이 없어요"}</span>
-                    </div>
-                    <div className="banner-stat">
-                      <small>최근 제출</small><b>{data.banner.recent}건</b>
-                      <span>↗ 최근 7일 제출 기준</span>
-                    </div>
+                    <button type="button" className="banner-stat banner-stat-btn" onClick={() => setView("exams")}>
+                      <small>채점 확인 대기</small><b>{pendingCount}건</b>
+                      <span>{pendingCount > 0 ? "서답형 확인이 필요해요 →" : "처리할 항목이 없어요"}</span>
+                    </button>
+                    <button type="button" className="banner-stat banner-stat-btn" onClick={() => setView("overview")}>
+                      <small>집중 케어</small><b>{careStudents.length}명</b>
+                      <span>{careStudents.length > 0 ? `${careStudents[0].name} 학생 집중 관리 필요 →` : "집중 관리 대상이 없어요"}</span>
+                    </button>
+                    <button type="button" className="banner-stat banner-stat-btn" onClick={() => document.getElementById("recent-submissions")?.scrollIntoView({ behavior: "smooth" })}>
+                      <small>최근 제출</small><b>{recentCount}건</b>
+                      <span>최근 7일 제출 기준 ↓</span>
+                    </button>
                   </div>
                 </section>
 
 
                 <div className="quick-row">
                   <button className="primary-btn" onClick={() => setView("exams")}>＋ 회차 등록</button>
-                  <button className="ghost-btn" onClick={() => setView("students")}>학생 관리</button>
-                  <button className="ghost-btn" onClick={() => setView("overview")}>학습 현황</button>
+                  <button className="ghost-btn" onClick={() => setView("exams")}>채점 확인 대기 {pendingCount}건 처리</button>
+                  <button
+                    className="ghost-btn"
+                    onClick={() => {
+                      if (careStudents[0]) { setSelectedId(careStudents[0].id); setView("detail"); }
+                      else setView("overview");
+                    }}
+                  >
+                    {careStudents.length > 0 ? `집중 케어 ${careStudents[0].name} 학생 확인` : "집중 케어 학생 없음"}
+                  </button>
                 </div>
 
                 <div className="dash-grid">
@@ -480,7 +516,7 @@ export default function Home() {
                           onClick={() => { setSelectedId(s.id); setView("detail"); }}
                         >
                           <span className="who">
-                            <span className="avatar" style={{ background: s.color }}>{initials(s.name)}</span>
+                            <span className="avatar" style={{ background: schoolDot[s.school] ?? "#64748b" }}>{initials(s.name)}</span>
                             <span>
                               <b>{s.name}</b>
                               <small><span className="dot" style={{ background: schoolDot[s.school] ?? "#9a9ab0" }} />{s.school || "학교 미입력"}{s.weak.length > 0 ? ` · 약점 ${s.weak.join(", ")}` : ""}</small>
@@ -496,7 +532,7 @@ export default function Home() {
                   </section>
                 </div>
 
-                <section className="card chart-card dash-recent">
+                <section className="card chart-card dash-recent" id="recent-submissions">
                   <h3>최근 제출</h3>
                   {recentSubmissions.length === 0 ? (
                     <p className="empty-note">아직 제출 기록이 없어요. 학생이 답안을 제출하면 여기에 떠요.</p>
@@ -533,9 +569,9 @@ export default function Home() {
                         </button>
                       ))}
                     </div>
-                    <button className="icon-btn" aria-label="새로고침" onClick={() => refresh().catch((e) => setNotice(String(e.message ?? e)))}><Icon name="sliders" size={18} /></button>
-                    <button className="icon-btn has-dot" aria-label="채점 확인 대기 보기" onClick={() => setView("exams")}><Icon name="bell" size={19} /></button>
-                    <button className="icon-btn" aria-label="설정" onClick={() => setView("settings")}><Icon name="help" size={19} /></button>
+                    <button className="icon-btn" aria-label="새로고침" onClick={() => refresh().catch((e) => setNotice(String(e.message ?? e)))}><Icon name="refresh" size={18} /></button>
+                    <button className={`icon-btn ${pendingCount > 0 ? "has-dot" : ""}`} aria-label="채점 확인 대기 보기" onClick={() => setView("exams")}><Icon name="bell" size={19} /></button>
+                    <button className="icon-btn" aria-label="설정" onClick={() => setView("settings")}><Icon name="gear" size={19} /></button>
                     <span className="avatar head-avatar">권</span>
                   </div>
                 </div>
@@ -543,22 +579,22 @@ export default function Home() {
 
                 <section className="kpi-row">
                   <div className="card kpi">
-                    <div className="kpi-top"><small>전체 학생</small><KpiMiniChart variant="bars" /></div>
+                    <div className="kpi-top"><small>전체 학생</small><KpiMiniChart kind="bars" values={schoolCounts} /></div>
                     <b>{filtered.length}명</b>
                     <div className="sub"><span className="up">{school === "전체" ? "3개 학교" : school}</span> 현재 관리 중</div>
                   </div>
                   <div className="card kpi">
-                    <div className="kpi-top"><small>평균 정답률</small><KpiMiniChart variant="up" /></div>
+                    <div className="kpi-top"><small>평균 정답률</small><KpiMiniChart kind="line" values={roundAverages} /></div>
                     <b>{avgAccuracy === null ? "—" : `${avgAccuracy}%`}</b>
                     <div className="sub">{avgAccuracy === null ? "아직 기록 없음" : <>기록 있는 학생 <span className="up">{withAccuracy.length}명</span> 평균</>}</div>
                   </div>
                   <div className="card kpi">
-                    <div className="kpi-top"><small>누적 오답</small><KpiMiniChart variant="down" /></div>
+                    <div className="kpi-top"><small>누적 오답</small><KpiMiniChart kind="bars" values={filtered.map((st) => st.wrongTotal)} /></div>
                     <b>{wrongTotal}개</b>
                     <div className="sub">{filtered.length ? <>학생당 평균 <span className="down">{Math.round(wrongTotal / filtered.length)}개</span></> : "전체 누적"}</div>
                   </div>
                   <div className="card kpi">
-                    <div className="kpi-top"><small>예상 점수</small><KpiMiniChart variant="up" /></div>
+                    <div className="kpi-top"><small>예상 점수</small><KpiMiniChart kind="bars" values={withPredicted.map((st) => st.predicted ?? 0)} /></div>
                     <b>{avgPredicted === null ? "—" : `${avgPredicted}점`}</b>
                     <div className="sub">{avgPredicted === null ? "아직 기록 없음" : <>평균 예상 <span className="up">환산점수</span></>}</div>
                   </div>
@@ -578,7 +614,7 @@ export default function Home() {
                         >
                           {s.care ? <span className="care-badge">집중 케어</span> : (s.accuracy ?? 0) >= 85 ? <span className="excellent-badge">우수</span> : null}
                           <div className="who">
-                            <span className="avatar" style={{ background: s.color }}>{initials(s.name)}</span>
+                            <span className="avatar" style={{ background: schoolDot[s.school] ?? "#64748b" }}>{initials(s.name)}</span>
                             <span>
                               <b>{s.name}</b>
                               <small><span className="dot" style={{ background: schoolDot[s.school] ?? "#9a9ab0" }} />{s.school || "학교 미입력"}{s.grade ? ` · ${s.grade}` : ""}</small>
@@ -597,7 +633,7 @@ export default function Home() {
                           </div>
                           <div className="chips">
                             {s.weak.length > 0
-                              ? s.weak.map((w) => <span className="chip" key={w}>{w}</span>)
+                              ? s.weak.map((w, wi) => <span className={`chip ${wi === 0 ? "chip-strong" : "chip-mild"}`} key={w}>{w}</span>)
                               : <span className="empty-note">오답 기록 없음</span>}
                           </div>
                           <div className="predicted-line">
@@ -615,8 +651,12 @@ export default function Home() {
 
             {view === "prediction" && (
               <>
-                <div className="eyebrow">Teacher Dashboard / Score Prediction</div>
-                <h1 className="page-title">내신 점수 예측</h1>
+                <div className="page-head">
+                  <div>
+                    <h1 className="page-title">내신 점수 예측</h1>
+                    <p className="page-subtitle">학교별 예상 점수와 유형별 약점이에요.</p>
+                  </div>
+                </div>
                 <div className="head-row">
                   <div className="pills">
                     {schools.map((s) => (
@@ -638,7 +678,7 @@ export default function Home() {
                             <article className="card pred-card" key={s.id}>
                               <div className="pred-head">
                                 <div className="who">
-                                  <span className="avatar" style={{ background: s.color }}>{initials(s.name)}</span>
+                                  <span className="avatar" style={{ background: schoolDot[s.school] ?? "#64748b" }}>{initials(s.name)}</span>
                                   <span><b>{s.name}</b><small>{s.grade || "학년 미입력"}</small></span>
                                 </div>
                                 <div className="pred-score">
@@ -660,7 +700,7 @@ export default function Home() {
                                 s.types.map((t) => (
                                   <div className="bar-row" key={t.label}>
                                     <span>{t.label}</span>
-                                    <span className="bar-track"><span className="bar-fill" style={{ display: "block", width: `${t.value}%`, background: barColor(t.value) }} /></span>
+                                    <span className="bar-track with-target"><span className="bar-fill" style={{ display: "block", width: `${t.value}%`, background: barColor(t.value) }} /></span>
                                     <b>{t.value}%</b>
                                   </div>
                                 ))
@@ -679,10 +719,14 @@ export default function Home() {
 
             {view === "stats" && (
               <>
-                <div className="eyebrow">Teacher Dashboard / Statistics</div>
-                <h1 className="page-title">성적 통계</h1>
+                <div className="page-head">
+                  <div>
+                    <h1 className="page-title">성적 통계</h1>
+                    <p className="page-subtitle">학교별·유형별 평균과 정답률 분포예요.</p>
+                  </div>
+                </div>
                 <div className="head-row">
-                  <span className="dash-sub">학교별·유형별 평균과 정답률 분포예요. 기록 있는 학생만 평균에 들어가요.</span>
+                  <span className="dash-sub">기록 있는 학생만 평균에 들어가요.</span>
                   <div className="refresh">
                     <button aria-label="새로고침" onClick={() => refresh().catch((e) => setNotice(String(e.message ?? e)))}>⟳</button>
                     {live ? "실제 데이터" : "샘플 데이터"}
@@ -725,13 +769,13 @@ export default function Home() {
                           typeStats.map((t) => (
                             <div className="type-bar" key={t.label}>
                               <span>{t.label}</span>
-                              <span className="bar-track"><span className="bar-fill" style={{ display: "block", width: `${t.value}%`, background: barColor(t.value) }} /></span>
+                              <span className="bar-track with-target"><span className="bar-fill" style={{ display: "block", width: `${t.value}%`, background: barColor(t.value) }} /></span>
                               <b style={{ color: barColor(t.value), textAlign: "right" }}>{t.value}%</b>
                             </div>
                           ))
                         )}
                         {typeStats.length > 0 && (
-                          <p className="empty-note">기록 있는 학생 {Math.max(...typeStats.map((t) => t.count))}명 기준 평균이에요.</p>
+                          <p className="empty-note">기록 있는 학생 {Math.max(...typeStats.map((t) => t.count))}명 기준 평균이에요. 세로선이 70% 기준이에요.</p>
                         )}
                       </section>
 
@@ -745,7 +789,7 @@ export default function Home() {
                               <div className="type-bar" key={b.label}>
                                 <span className="dist-label">{b.label}</span>
                                 <span className="bar-track">
-                                  <span className="bar-fill" style={{ display: "block", width: `${recordedStudents.length ? Math.round((b.count / recordedStudents.length) * 100) : 0}%`, background: "var(--violet)" }} />
+                                  <span className="bar-fill" style={{ display: "block", width: `${recordedStudents.length ? Math.round((b.count / recordedStudents.length) * 100) : 0}%`, background: b.color }} />
                                 </span>
                                 <b style={{ textAlign: "right" }}>{b.count}명</b>
                               </div>
@@ -779,8 +823,12 @@ export default function Home() {
 
             {view === "detail" && selected && (
               <>
-                <div className="eyebrow">Teacher Dashboard / Student Analytics</div>
-                <h1 className="page-title">학생 상세 분석</h1>
+                <div className="page-head">
+                  <div>
+                    <h1 className="page-title">학생 상세 분석</h1>
+                    <p className="page-subtitle">회차 추이와 유형별 약점을 봐요.</p>
+                  </div>
+                </div>
                 <button className="back-link" onClick={() => setView("overview")}>← 학습 현황으로</button>
                 <div className="detail-head">
                   <select className="select" value={selected.id} onChange={(e) => setSelectedId(Number(e.target.value))}>
@@ -811,7 +859,7 @@ export default function Home() {
                       selected.types.map((t) => (
                         <div className="type-bar" key={t.label}>
                           <span>{t.label}</span>
-                          <span className="bar-track"><span className="bar-fill" style={{ display: "block", width: `${t.value}%`, background: barColor(t.value) }} /></span>
+                          <span className="bar-track with-target"><span className="bar-fill" style={{ display: "block", width: `${t.value}%`, background: barColor(t.value) }} /></span>
                           <b style={{ color: barColor(t.value), textAlign: "right" }}>{t.value}%</b>
                         </div>
                       ))
@@ -870,8 +918,12 @@ export default function Home() {
 
             {view === "settings" && (
               <>
-                <div className="eyebrow">Teacher Dashboard / Settings</div>
-                <h1 className="page-title">설정</h1>
+                <div className="page-head">
+                  <div>
+                    <h1 className="page-title">설정</h1>
+                    <p className="page-subtitle">데이터 연결과 로그인 상태를 확인해요.</p>
+                  </div>
+                </div>
                 <section className="card list-card">
                   <div className="list-row">
                     <div>
@@ -989,8 +1041,12 @@ function StudentsView({
 
   return (
     <>
-      <div className="eyebrow">Teacher Dashboard / Students</div>
-      <h1 className="page-title">학생 관리</h1>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">학생 관리</h1>
+          <p className="page-subtitle">학생 등록과 로그인·학부모 코드 발급을 해요.</p>
+        </div>
+      </div>
       <div className="pills">
         {schools.map((s) => (
           <button key={s} className={`pill ${school === s ? "active" : ""}`} onClick={() => setSchool(s)}>{s}</button>
@@ -1037,7 +1093,7 @@ function StudentsView({
         {students.map((s) => (
           <div className="list-row" key={s.id}>
             <div className="who">
-              <span className="avatar" style={{ background: s.color }}>{initials(s.name)}</span>
+              <span className="avatar" style={{ background: schoolDot[s.school] ?? "#64748b" }}>{initials(s.name)}</span>
               <span>
                 <b>{s.name}</b>
                 <span className="meta" style={{ display: "block" }}>
@@ -1220,8 +1276,12 @@ function ExamsView({
 
   return (
     <>
-      <div className="eyebrow">Teacher Dashboard / Exams</div>
-      <h1 className="page-title">과제 · 시험</h1>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">과제 · 시험</h1>
+          <p className="page-subtitle">회차 등록과 서답형 채점 확인을 해요.</p>
+        </div>
+      </div>
 
       <section className="card form-card">
         <h3>회차 등록 (정답표)</h3>
@@ -1699,7 +1759,7 @@ function StudentMode({
             )}
             <div className="submit-dock">
               {error && <div className="warn">{error}</div>}
-              {unanswered > 0 && <div className="warn"><span className="warn-icon">!</span> 미응답 문항이 {unanswered}개 남아있습니다.</div>}
+              {unanswered > 0 && (confirming || answeredCount >= exam.questions.length / 2) && <div className="warn"><span className="warn-icon">!</span> 미응답 문항이 {unanswered}개 남아있습니다.</div>}
               <button className="full-btn" onClick={submit}>
                 {confirming && unanswered > 0 ? "그래도 제출하기" : "제출하기"}
               </button>
@@ -1772,24 +1832,24 @@ function RoleSelect({
       mode: "teacher",
       title: "선생님",
       desc: !live
-        ? "샘플 대시보드로 화면을 확인해요"
+        ? "샘플 대시보드 확인"
         : teacherAuthed
-          ? "로그인돼 있어요 · 바로 입장"
-          : "비밀번호로 로그인해 전체 학생을 관리해요",
+          ? "로그인됨 · 바로 입장"
+          : "비밀번호 로그인 · 학생 관리",
       icon: "cap",
     },
     {
       mode: "student",
       title: "학생",
-      desc: student ? `${student.name} 학생으로 로그인돼 있어요` : "아이디와 비밀번호로 답안을 입력해요",
+      desc: student ? `${student.name} 학생 로그인됨` : "아이디·비밀번호로 답안 입력",
       icon: "clipboard",
     },
     {
       mode: "parent",
       title: "학부모",
       desc: parent
-        ? `${parent.name} 학생 리포트를 바로 볼 수 있어요`
-        : "학생 아이디와 학부모 코드로 자녀 기록만 봐요",
+        ? `${parent.name} 학생 리포트 바로 보기`
+        : "학생 아이디·코드로 자녀 기록 조회",
       icon: "users",
     },
   ];
@@ -1987,7 +2047,7 @@ function ParentMode({
                 {child.types.map((t) => (
                   <div className="type-bar" key={t.label}>
                     <span>{t.label}</span>
-                    <span className="bar-track">
+                    <span className="bar-track with-target">
                       <span className="bar-fill" style={{ width: `${t.value}%`, background: barColor(t.value), display: "block" }} />
                     </span>
                     <b>{t.value}%</b>
@@ -1995,7 +2055,7 @@ function ParentMode({
                 ))}
                 {child.weak.length > 0 && (
                   <div className="chips">
-                    {child.weak.map((w) => <span className="chip" key={w}>취약 · {w}</span>)}
+                    {child.weak.map((w, wi) => <span className={`chip ${wi === 0 ? "chip-strong" : "chip-mild"}`} key={w}>취약 · {w}</span>)}
                   </div>
                 )}
                 <p className="empty-note">누적 오답 {child.wrongTotal}문항 기준 추정이에요.</p>
