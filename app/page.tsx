@@ -253,6 +253,23 @@ function deadlineInfo(iso: string | null | undefined): { label: string; urgent: 
   return { label: `${when} 마감`, urgent: t - now <= dayMs, overdue: false };
 }
 
+/** 숙제 마감 표시: 마감일 = 다음 수업일 기준 */
+function homeworkDeadline(iso: string | null | undefined): string {
+  const d = deadlineInfo(iso);
+  if (!d) return "마감일 미정 (다음 수업까지)";
+  return d.overdue ? d.label.replace("마감 지남", "다음 수업일이 지났어요") : `다음 수업까지 · ${d.label.replace(/ 마감$/, "")}`;
+}
+
+/** 다음 해당 요일(오늘 제외)의 datetime-local 값. 기존 입력의 시간은 유지, 없으면 18:00. */
+function nextWeekdayInput(weekday: number, current: string): string {
+  const now = new Date();
+  const diff = ((weekday - now.getDay() + 7) % 7) || 7;
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff);
+  const time = current.includes("T") ? current.split("T")[1].slice(0, 5) : "18:00";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${time}`;
+}
+
 /** ISO 일시를 datetime-local 입력값(로컬 시간)으로 변환 */
 function toLocalInput(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -1472,9 +1489,24 @@ function ExamsView({
               <input type="number" min={0} max={20} value={writtenCount} onChange={(e) => setWrittenCount(Number(e.target.value))} style={{ width: 80 }} />
             </label>
             <label className="inline-label">
-              마감 일시 (선택)
+              마감일 = 다음 수업일 (선택)
               <input type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
             </label>
+            <span className="deadline-presets">
+              {([["다음 월요일", 1], ["다음 목요일", 4], ["다음 토요일", 6]] as const).map(([label, weekday]) => (
+                <button
+                  key={label}
+                  type="button"
+                  className="ghost-btn preset-btn"
+                  onClick={() => setDeadline(nextWeekdayInput(weekday, deadline))}
+                >
+                  {label}
+                </button>
+              ))}
+              {deadline && (
+                <button type="button" className="ghost-btn preset-btn" onClick={() => setDeadline("")}>마감일 지우기</button>
+              )}
+            </span>
           </div>
           {writtenCount > 0 && (
             <textarea
@@ -1492,6 +1524,7 @@ function ExamsView({
             {answerCount > 0 ? ` 객관식 ${answerCount}문항` : ""}
             {qtypeCount > 0 ? ` · 유형 ${qtypeCount}개` : ""}
             {qtypeMismatch ? " · 개수가 달라 등록할 수 없어요." : ""}
+            {" 마감일은 다음 수업일로 넣으면 학부모·학생 화면 숙제 현황에 그대로 보여요. 시간은 수업 시작 전으로 조정하세요."}
           </p>
           <button className="primary-btn" type="submit" style={{ marginTop: 14 }}>회차 등록</button>
         </form>
@@ -1512,7 +1545,7 @@ function ExamsView({
                 <span style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6, flexWrap: "wrap" }}>
                   <input
                     type="datetime-local"
-                    aria-label={`${exam.title} 마감 일시`}
+                    aria-label={`${exam.title} 마감일 (다음 수업일)`}
                     value={deadlineEdits[exam.id] ?? toLocalInput(exam.deadlineAt)}
                     onChange={(e) => setDeadlineEdits((prev) => ({ ...prev, [exam.id]: e.target.value }))}
                   />
@@ -2166,6 +2199,33 @@ function StudentMode({
               <span style={{ width: 28 }} />
             </div>
             <p className="meta" style={{ marginTop: 14 }}>풀 회차를 선택하세요. 문제는 종이 시험지를 보세요.</p>
+            {exams && exams.some((e) => e.isOpen) && (() => {
+              const homework = exams.filter((e) => e.isOpen);
+              const remaining = homework.filter((e) => !e.submission);
+              return (
+                <section className={`homework-card student-homework ${remaining.length > 0 ? "has-remaining" : ""}`}>
+                  <div className="homework-head">
+                    <h3>숙제 현황</h3>
+                    <span className={`tag ${remaining.length > 0 ? "amber" : "green"}`}>
+                      {remaining.length > 0 ? `아직 안 한 숙제 ${remaining.length}개` : "숙제를 다 했어요"}
+                    </span>
+                  </div>
+                  {remaining.length === 0 ? (
+                    <p className="meta homework-sub">진행 중인 숙제 {homework.length}개를 모두 제출했어요.</p>
+                  ) : (
+                    remaining.map((e) => (
+                      <button key={e.id} className="homework-row homework-row-btn" onClick={() => startExam(e)}>
+                        <span>
+                          <b>{e.title}</b>
+                          <span className="meta homework-row-meta">{homeworkDeadline(e.deadlineAt)}</span>
+                        </span>
+                        <span className="homework-status todo">아직 안 함</span>
+                      </button>
+                    ))
+                  )}
+                </section>
+              );
+            })()}
             {pwNotice && <div className="notice">{pwNotice}</div>}
             {error && <div className="warn">{error}</div>}
             {!exams ? (
@@ -2187,7 +2247,7 @@ function StudentMode({
                       {e.submission
                         ? ` · ${formatSubmittedAt(e.submission.submittedAt)} 제출 · ${e.submission.score}/${e.submission.maxScore}점${e.submission.needsReview ? " · 서술형 확인 중" : ""}`
                         : e.isOpen ? "" : " · 마감"}
-                      {(() => { const d = deadlineInfo(e.deadlineAt); return d && e.isOpen ? ` · ${d.label}` : ""; })()}
+                      {e.isOpen ? ` · ${homeworkDeadline(e.deadlineAt)}` : ""}
                     </small>
                   </span>
                   <span className={`status ${e.alreadySubmitted ? "done" : ""}`}>
@@ -2462,6 +2522,52 @@ function ParentMode({
         {!live && (
           <div className="sample-banner">샘플 모드예요. 아래 수치는 화면 확인용 예시입니다.</div>
         )}
+        {(() => {
+          const homework = [...view.openExams].sort((a, b) => {
+            if (a.submitted !== b.submitted) return a.submitted ? 1 : -1;
+            const ta = a.deadlineAt ? new Date(a.deadlineAt).getTime() : Infinity;
+            const tb = b.deadlineAt ? new Date(b.deadlineAt).getTime() : Infinity;
+            return ta - tb;
+          });
+          const remaining = homework.filter((e) => !e.submitted).length;
+          return (
+            <section className={`card homework-card ${remaining > 0 ? "has-remaining" : ""}`}>
+              <div className="homework-head">
+                <h3>숙제 현황</h3>
+                <span className={`tag ${homework.length === 0 ? "gray" : remaining > 0 ? "amber" : "green"}`}>
+                  {homework.length === 0
+                    ? "진행 중인 숙제 없음"
+                    : remaining > 0
+                      ? `아직 안 한 숙제 ${remaining}개`
+                      : "숙제를 다 했어요"}
+                </span>
+              </div>
+              <p className="meta homework-sub">
+                {homework.length === 0
+                  ? "선생님이 새 회차를 열면 여기에 나타나요."
+                  : `진행 중인 숙제 ${homework.length}개 중 ${homework.length - remaining}개 제출했어요. 마감일은 다음 수업일 기준이에요.`}
+              </p>
+              {homework.map((e) => {
+                const d = deadlineInfo(e.deadlineAt);
+                return (
+                  <div className="homework-row" key={e.id}>
+                    <div>
+                      <b>{e.title}</b>
+                      <div className="meta">
+                        {homeworkDeadline(e.deadlineAt)}
+                        {e.submitted && e.submittedAt ? ` · ${formatSubmittedAt(e.submittedAt)} 제출` : ""}
+                      </div>
+                    </div>
+                    <span className={`homework-status ${e.submitted ? "done" : d?.overdue ? "overdue" : "todo"}`}>
+                      {e.submitted ? "제출 완료" : d?.overdue ? "아직 안 함 · 수업일 지남" : "아직 안 함"}
+                    </span>
+                  </div>
+                );
+              })}
+            </section>
+          );
+        })()}
+
         <section className="banner parent-banner">
           <div className="banner-title">
             <h2><Icon name="users" size={20} /> {child.name} 학생 학습 리포트</h2>
@@ -2520,29 +2626,6 @@ function ParentMode({
             )}
           </section>
         </div>
-
-        {view.openExams.length > 0 && (
-          <section className="card list-card">
-            <h3 className="parent-section-title">진행 중인 회차</h3>
-            {view.openExams.map((e) => {
-              const d = deadlineInfo(e.deadlineAt);
-              return (
-                <div className="list-row" key={e.id}>
-                  <div>
-                    <b>{e.title}</b>
-                    <div className="meta">
-                      {e.school || "전체 학교"}
-                      {d ? ` · ${d.label}` : " · 마감일 미정"}
-                    </div>
-                  </div>
-                  <span className={`tag ${e.submitted ? "gray" : d?.urgent || d?.overdue ? "red" : "gray"}`}>
-                    {e.submitted ? "제출 완료" : d?.overdue ? "마감 지남 · 미제출" : d?.urgent ? "마감 임박 · 미제출" : "미제출"}
-                  </span>
-                </div>
-              );
-            })}
-          </section>
-        )}
 
         <section className="card list-card">
           <h3 className="parent-section-title">최근 제출 회차</h3>

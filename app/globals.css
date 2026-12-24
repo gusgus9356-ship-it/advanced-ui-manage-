@@ -522,3 +522,22 @@ textarea.written-input { width: 100%; min-height: 108px; resize: vertical; line-
 
 .wrong-list { margin-top: 18px; text-align: left; }
 .wrong-list h3 { margin: 0 0 6px; font-size: 15px; }
+
+/* 숙제 현황 (학부모/학생) */
+.homework-card { margin-bottom: 16px; }
+.homework-card.has-remaining { border-color: #f5d9a8; background: #fffdf7; }
+.homework-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.homework-head h3 { margin: 0; font-size: 18px; }
+.homework-sub { margin: 6px 0 4px; }
+.homework-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 0; border-bottom: 1px solid #f0f0f6; flex-wrap: wrap; }
+.homework-row:last-child { border-bottom: 0; padding-bottom: 4px; }
+.homework-row .meta { margin-top: 3px; }
+.homework-status { font-size: 14px; font-weight: 800; border-radius: 999px; padding: 8px 14px; white-space: nowrap; }
+.homework-status.done { background: #d1fae5; color: #047857; }
+.homework-status.todo { background: #fef3c7; color: #92400e; }
+.homework-status.overdue { background: #ffe4e6; color: #be123c; }
+.student-homework { border: 1px solid #e5e8eb; border-radius: 18px; padding: 16px; margin-top: 14px; text-align: left; }
+.homework-row-btn { width: 100%; background: none; border: 0; border-bottom: 1px solid #f0f0f6; font: inherit; text-align: left; cursor: pointer; }
+.homework-row-meta { display: block; }
+.deadline-presets { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.preset-btn { padding: 6px 10px; font-size: 12.5px; }

@@ -96,6 +96,7 @@ export interface ParentOpenExam {
   school: string;
   deadlineAt: string | null;
   submitted: boolean;
+  submittedAt: string | null;
 }
 
 export interface ParentViewData {

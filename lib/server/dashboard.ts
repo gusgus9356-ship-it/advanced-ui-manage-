@@ -364,7 +364,11 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
       submittedAt: String(r.submitted_at),
     }));
     // 자녀 학교 대상 열린 회차 + 마감일 (제출 여부 포함)
-    const submittedExamIds = new Set((rows ?? []).map((r) => Number(r.exam_id)));
+    const submittedAtByExam = new Map<number, string>();
+    for (const r of rows ?? []) {
+      const examId = Number(r.exam_id);
+      if (!submittedAtByExam.has(examId)) submittedAtByExam.set(examId, String(r.submitted_at));
+    }
     const examRows = await selectExams("id,title,school,is_open");
     openExams = examRows
       .filter((e) => Boolean(e.is_open) && (!e.school || !student.school || String(e.school) === student.school))
@@ -373,12 +377,20 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
         title: String(e.title),
         school: String(e.school || ""),
         deadlineAt: e.deadline_at ? String(e.deadline_at) : null,
-        submitted: submittedExamIds.has(Number(e.id)),
+        submitted: submittedAtByExam.has(Number(e.id)),
+        submittedAt: submittedAtByExam.get(Number(e.id)) ?? null,
       }));
   } else {
     openExams = data.exams
-      .filter((e) => e.isOpen)
-      .map((e) => ({ id: e.id, title: e.title, school: e.school, deadlineAt: e.deadlineAt, submitted: false }));
+      .filter((e) => e.isOpen && (!e.school || !student.school || e.school === student.school))
+      .map((e, i) => ({
+        id: e.id,
+        title: e.title,
+        school: e.school,
+        deadlineAt: e.deadlineAt,
+        submitted: i > 0,
+        submittedAt: i > 0 ? new Date(Date.now() - i * 3600 * 1000).toISOString() : null,
+      }));
     submissions = student.rounds
       .map((score, i) => ({
         id: i + 1,
