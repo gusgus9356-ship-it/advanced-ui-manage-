@@ -19,11 +19,20 @@ export async function POST(request: Request) {
   const loginId = normalizeLoginId(String(body.loginId ?? ""));
   const password = String(body.password ?? "");
 
-  const { data: student } = await getServiceClient()
+  const db = getServiceClient();
+  // must_change_password 컬럼(schema_v5)이 아직 없으면 없이 조회한다
+  let { data: student, error: findError } = await db
     .from("students")
-    .select("id,name,school,password_hash")
+    .select("id,name,school,password_hash,must_change_password")
     .ilike("login_id", loginId)
     .maybeSingle();
+  if (findError && findError.message.includes("must_change_password")) {
+    ({ data: student } = await db
+      .from("students")
+      .select("id,name,school,password_hash")
+      .ilike("login_id", loginId)
+      .maybeSingle());
+  }
 
   if (!student || !student.password_hash) {
     await dummyVerify(password);
@@ -35,6 +44,11 @@ export async function POST(request: Request) {
   await setSessionCookie(STUDENT_COOKIE, createSessionToken({ role: "student", studentId: Number(student.id) }));
   return NextResponse.json({
     ok: true,
-    student: { id: Number(student.id), name: String(student.name), school: String(student.school || "") },
+    student: {
+      id: Number(student.id),
+      name: String(student.name),
+      school: String(student.school || ""),
+      mustChangePassword: Boolean((student as { must_change_password?: boolean }).must_change_password),
+    },
   });
 }

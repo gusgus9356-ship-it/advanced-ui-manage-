@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { studentSessionId } from "@/lib/server/auth";
-import { gradeSubmission } from "@/lib/server/grading";
+import { gradeSubmission, normalizeTextAnswer } from "@/lib/server/grading";
 import { jsonError, readJson } from "@/lib/server/http";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 import { notifyTelegramSubmission } from "@/lib/server/telegram";
@@ -26,13 +26,14 @@ export async function POST(request: Request) {
   if (!exam) return jsonError("회차를 찾을 수 없습니다.", 404);
   if (!exam.is_open) return jsonError("마감된 회차입니다.", 409);
 
-  const { data: existing } = await db
+  // 본인 기존 제출이 있으면 재제출로 처리한다(기록을 새로 쌓지 않고 갱신).
+  const { data: existingRows } = await db
     .from("submissions")
-    .select("id")
+    .select("id,assessment_id")
     .eq("exam_id", examId)
     .eq("student_id", studentId)
-    .maybeSingle();
-  if (existing) return jsonError("이미 제출한 회차입니다.", 409);
+    .order("submitted_at", { ascending: false });
+  const existing = existingRows?.[0] ?? null;
 
   const { data: questions, error: qError } = await db
     .from("exam_questions")
@@ -59,34 +60,84 @@ export async function POST(request: Request) {
     answers,
   );
 
-  const today = new Date().toISOString().slice(0, 10);
-  const { data: assessment, error: aError } = await db
-    .from("assessments")
-    .insert({
-      student_id: studentId,
-      title: String(exam.title),
-      kind: "시험",
-      score: graded.score,
-      max_score: graded.maxScore,
-      taken_at: today,
-    })
-    .select("id")
-    .single();
-  if (aError || !assessment) return jsonError(`기록 저장 실패: ${aError?.message ?? ""}`, 500);
+  if (existing) {
+    // 선생님이 서답 채점을 확정했으면 수정 불가:
+    // 자동 채점 불일치는 needs_review=true이므로, 불일치인데 false면 확정된 것이다.
+    const { data: prevAnswers } = await db
+      .from("submission_answers")
+      .select("question_id,answer,needs_review")
+      .eq("submission_id", existing.id);
+    const prevByQuestion = new Map((prevAnswers ?? []).map((a) => [Number(a.question_id), a]));
+    const teacherConfirmed = questions.some((q) => {
+      if (String(q.kind) === "객관식") return false;
+      const a = prevByQuestion.get(Number(q.id));
+      if (!a || a.needs_review) return false;
+      return normalizeTextAnswer(String(a.answer ?? "")) !== normalizeTextAnswer(String(q.answer ?? ""));
+    });
+    if (teacherConfirmed) {
+      return jsonError("선생님이 서술형 채점을 확정해서 답을 수정할 수 없어요.", 409);
+    }
+  }
 
-  const { data: submission, error: sError } = await db
-    .from("submissions")
-    .insert({
-      exam_id: examId,
-      student_id: studentId,
-      score: graded.score,
-      max_score: graded.maxScore,
-      needs_review: graded.needsReview,
-      assessment_id: assessment.id,
-    })
-    .select("id,submitted_at")
-    .single();
-  if (sError || !submission) return jsonError(`제출 저장 실패: ${sError?.message ?? ""}`, 500);
+  const today = new Date().toISOString().slice(0, 10);
+  let assessmentId: number;
+  let submission: { id: number; submitted_at: string | null };
+  if (existing) {
+    // 재제출: 기존 제출/기록을 갱신하고 답안·오답·분석을 새로 계산한다.
+    assessmentId = Number(existing.assessment_id);
+    await db.from("submission_answers").delete().eq("submission_id", existing.id);
+    if (assessmentId) await db.from("wrong_answers").delete().eq("assessment_id", assessmentId);
+    await db.from("wrong_analyses").delete().eq("submission_id", existing.id);
+    if (assessmentId) {
+      await db
+        .from("assessments")
+        .update({ score: graded.score, max_score: graded.maxScore, taken_at: today })
+        .eq("id", assessmentId);
+    }
+    const { data: updated, error: uError } = await db
+      .from("submissions")
+      .update({
+        score: graded.score,
+        max_score: graded.maxScore,
+        needs_review: graded.needsReview,
+        submitted_at: new Date().toISOString(),
+      })
+      .eq("id", existing.id)
+      .eq("student_id", studentId)
+      .select("id,submitted_at")
+      .single();
+    if (uError || !updated) return jsonError(`재제출 저장 실패: ${uError?.message ?? ""}`, 500);
+    submission = updated;
+  } else {
+    const { data: assessment, error: aError } = await db
+      .from("assessments")
+      .insert({
+        student_id: studentId,
+        title: String(exam.title),
+        kind: "시험",
+        score: graded.score,
+        max_score: graded.maxScore,
+        taken_at: today,
+      })
+      .select("id")
+      .single();
+    if (aError || !assessment) return jsonError(`기록 저장 실패: ${aError?.message ?? ""}`, 500);
+    assessmentId = Number(assessment.id);
+    const { data: inserted, error: sError } = await db
+      .from("submissions")
+      .insert({
+        exam_id: examId,
+        student_id: studentId,
+        score: graded.score,
+        max_score: graded.maxScore,
+        needs_review: graded.needsReview,
+        assessment_id: assessmentId,
+      })
+      .select("id,submitted_at")
+      .single();
+    if (sError || !inserted) return jsonError(`제출 저장 실패: ${sError?.message ?? ""}`, 500);
+    submission = inserted;
+  }
 
   const { error: ansError } = await db.from("submission_answers").insert(
     graded.details.map((d) => ({
@@ -107,7 +158,7 @@ export async function POST(request: Request) {
       const q = questionById.get(d.question_id);
       return {
         student_id: studentId,
-        assessment_id: assessment.id,
+        assessment_id: assessmentId,
         qtype: String(q?.qtype || "기타"),
         topic: String(exam.title),
         count: 1,
@@ -128,6 +179,7 @@ export async function POST(request: Request) {
     maxScore: graded.maxScore,
     needsReview: graded.needsReview,
     submittedAt: submission.submitted_at ? String(submission.submitted_at) : null,
+    isResubmit: Boolean(existing),
   });
 
   return NextResponse.json({
@@ -136,8 +188,12 @@ export async function POST(request: Request) {
     score: graded.score,
     maxScore: graded.maxScore,
     needsReview: graded.needsReview,
+    isResubmit: Boolean(existing),
     details: graded.details.map((d) => ({
       label: d.label,
+      kind: String(questionById.get(d.question_id)?.kind ?? ""),
+      qtype: String(questionById.get(d.question_id)?.qtype || "기타"),
+      myAnswer: d.answer,
       isCorrect: d.is_correct,
       earned: d.earned,
       needsReview: d.needs_review,

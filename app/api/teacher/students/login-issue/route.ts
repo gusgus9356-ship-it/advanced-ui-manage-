@@ -48,10 +48,17 @@ export async function POST(request: Request) {
   } catch (err) {
     return jsonError(err instanceof Error ? err.message : "비밀번호 형식이 맞지 않습니다.");
   }
-  const { error } = await db
+  let { error } = await db
     .from("students")
-    .update({ login_id: loginId, password_hash: passwordHash })
+    .update({ login_id: loginId, password_hash: passwordHash, must_change_password: true })
     .eq("id", studentId);
+  if (error && error.message.includes("must_change_password")) {
+    // schema_v5 실행 전이면 플래그 없이 발급한다
+    ({ error } = await db
+      .from("students")
+      .update({ login_id: loginId, password_hash: passwordHash })
+      .eq("id", studentId));
+  }
   if (error) return jsonError(`로그인 발급 실패: ${error.message}`, 500);
   return NextResponse.json({ ok: true, loginId, temporaryPassword: password });
 }

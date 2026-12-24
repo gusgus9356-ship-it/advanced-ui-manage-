@@ -96,10 +96,33 @@ export interface ParentViewData {
   analysis: string | null;
 }
 
+export interface StudentSubmissionDetail {
+  questionId: number;
+  label: string;
+  kind: string;
+  qtype: string;
+  myAnswer: string;
+  isCorrect: boolean;
+  earned: number;
+  points: number;
+  needsReview: boolean;
+}
+
 export interface StudentExam {
   id: number;
   title: string;
   school: string;
+  isOpen: boolean;
   questions: StudentExamQuestion[];
   alreadySubmitted: boolean;
+  submission: {
+    score: number;
+    maxScore: number;
+    needsReview: boolean;
+    submittedAt: string;
+    editable: boolean;
+    editBlockedReason: string;
+    answers: Record<string, string>;
+    details: StudentSubmissionDetail[];
+  } | null;
 }

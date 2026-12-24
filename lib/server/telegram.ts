@@ -33,6 +33,7 @@ export async function notifyTelegramSubmission(args: {
   maxScore: number;
   needsReview: boolean;
   submittedAt?: string | null;
+  isResubmit?: boolean;
 }): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = process.env.TELEGRAM_CHAT_ID;
@@ -54,8 +55,8 @@ export async function notifyTelegramSubmission(args: {
     }
 
     const text = [
-      "📝 답안 제출 알림",
-      `${studentLabel} 학생이 「${args.examTitle}」 회차를 제출했어요.`,
+      args.isResubmit ? "📝 답안 재제출 알림" : "📝 답안 제출 알림",
+      `${studentLabel} 학생이 「${args.examTitle}」 회차를 ${args.isResubmit ? "수정해서 다시 제출" : "제출"}했어요.`,
       `점수: ${args.score} / ${args.maxScore}점`,
       args.needsReview ? "서답 확인 대기: 있음" : "서답 확인 대기: 없음",
       `제출 시각: ${formatKst(args.submittedAt ?? new Date())} (KST)`,

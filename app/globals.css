@@ -384,7 +384,8 @@ tr:last-child td { border-bottom: 0; }
 .q-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 7px; margin-top: 18px; }
 .q-chip {
   min-height: 48px; aspect-ratio: 1; border-radius: 10px; font-size: 13.5px; font-weight: 800;
-  border: 1.5px dashed #c9c9d8; background: #fff; color: #55556e; padding: 0;
+  border: 1.5px solid #d8dce6; background: #fff; color: #55556e; padding: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
 }
 .q-chip.answered { background: var(--violet); border: 1.5px solid var(--violet); color: #fff; }
 .q-chip.current { outline: 3px solid #c7d2fe; outline-offset: 1px; }
@@ -508,3 +509,16 @@ tr:last-child td { border-bottom: 0; }
   .role-card { padding: 17px; }
   .parent-shell { padding: 18px 12px 48px; }
 }
+
+.q-chip.written { border-color: #f59e0b; color: #b45309; }
+.q-chip.written.answered { background: #b45309; border-color: #b45309; color: #fff; }
+.q-chip .q-kind { font-size: 9.5px; font-weight: 800; line-height: 1; opacity: .85; }
+.q-legend { color: var(--muted); font-size: 13px; margin: 12px 0 0; line-height: 1.5; }
+.kind-badge { font-size: 12px; font-weight: 800; background: #eef1f4; color: #4e5968; border-radius: 999px; padding: 3px 9px; vertical-align: 2px; }
+.kind-badge.written { background: #fdf0d5; color: #b45309; }
+textarea.written-input { width: 100%; min-height: 108px; resize: vertical; line-height: 1.55; font: inherit; }
+.written-note { color: var(--muted); font-size: 13px; margin: 10px 0 0; line-height: 1.5; }
+.warn-jump { margin-left: 6px; font: inherit; font-weight: 800; color: inherit; background: none; border: none; text-decoration: underline; cursor: pointer; padding: 6px 2px; }
+
+.wrong-list { margin-top: 18px; text-align: left; }
+.wrong-list h3 { margin: 0 0 6px; font-size: 15px; }

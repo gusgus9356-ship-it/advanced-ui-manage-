@@ -11,7 +11,7 @@ interface SessionInfo {
   mode: "sample" | "live";
   missingEnv: string[];
   teacherAuthed: boolean;
-  student: { id: number; name: string; school: string } | null;
+  student: { id: number; name: string; school: string; mustChangePassword?: boolean } | null;
   parent: { id: number; name: string; school: string } | null;
   aiConfigured: boolean;
   telegramConfigured: boolean;
@@ -101,7 +101,13 @@ async function fetchJson(url: string, init?: RequestInit): Promise<Record<string
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok || body.ok === false) {
-    throw new Error(String(body.message ?? `요청 실패 (${res.status})`));
+    // 선생님 세션이 만료됐으면 배너만 띄우지 말고 로그인 화면으로 보내기 위한 신호
+    if (res.status === 401 && url.startsWith("/api/teacher/") && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("teacher-auth-expired"));
+    }
+    const err = new Error(String(body.message ?? `요청 실패 (${res.status})`)) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   return body;
 }
@@ -255,12 +261,33 @@ export default function Home() {
     const body = await fetchJson("/api/teacher/dashboard");
     const next = body.data as DashboardData;
     setData(next);
+    setLoadError("");
     setSelectedId((prev) => prev ?? next.students[0]?.id ?? null);
   }, []);
 
   useEffect(() => {
     loadSession().catch((err) => setLoadError(err instanceof Error ? err.message : "세션을 불러오지 못했습니다."));
   }, [loadSession]);
+
+  useEffect(() => {
+    const onAuthExpired = () => {
+      loadSession()
+        .then((info) => {
+          setLoadError("");
+          setNotice("");
+          if (info.mode === "live" && !info.teacherAuthed) setData(null);
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener("teacher-auth-expired", onAuthExpired);
+    return () => window.removeEventListener("teacher-auth-expired", onAuthExpired);
+  }, [loadSession]);
+
+  // 화면을 옮기면 이전 화면의 에러/안내 배너는 남기지 않는다
+  useEffect(() => {
+    setNotice("");
+    setLoadError("");
+  }, [view]);
 
   useEffect(() => {
     // 선생님 화면에 들어갈 때만 전체 데이터를 불러온다 (학부모/학생 화면에 섞이지 않게)
@@ -412,6 +439,8 @@ export default function Home() {
     return (
       <TeacherLogin
         onDone={async () => {
+          setLoadError("");
+          setNotice("");
           await loadSession();
         }}
         onBack={() => setMode("entry")}
@@ -1519,7 +1548,7 @@ function StudentMode({
   onSessionChange,
 }: {
   live: boolean;
-  initialStudent: { id: number; name: string; school: string } | null;
+  initialStudent: { id: number; name: string; school: string; mustChangePassword?: boolean } | null;
   onBack: () => void;
   onSessionChange: () => Promise<unknown>;
 }) {
@@ -1532,11 +1561,18 @@ function StudentMode({
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [current, setCurrent] = useState(0);
   const [confirming, setConfirming] = useState(false);
+  const [showPwForm, setShowPwForm] = useState(false);
+  const [readOnly, setReadOnly] = useState(false);
+  const [pwCurrent, setPwCurrent] = useState("");
+  const [pwNew, setPwNew] = useState("");
+  const [pwConfirm, setPwConfirm] = useState("");
+  const [pwError, setPwError] = useState("");
+  const [pwNotice, setPwNotice] = useState("");
   const [result, setResult] = useState<null | {
     score: number;
     maxScore: number;
     needsReview: boolean;
-    details: { label: string; isCorrect: boolean; needsReview: boolean }[];
+    details: { label: string; kind?: string; qtype?: string; myAnswer?: string; isCorrect: boolean; needsReview: boolean }[];
   }>(null);
 
   const sampleExam: StudentExam = useMemo(
@@ -1544,7 +1580,9 @@ function StudentMode({
       id: 0,
       title: "기말 대비 실전모의고사 (샘플)",
       school: "",
+      isOpen: true,
       alreadySubmitted: false,
+      submission: null,
       questions: answerKey.map((_, i) => ({
         id: i + 1,
         number: i + 1,
@@ -1564,13 +1602,26 @@ function StudentMode({
 
   useEffect(() => {
     if (live && student && !exams && !exam) {
-      loadExams().catch((err) => setError(err instanceof Error ? err.message : "회차를 불러오지 못했습니다."));
+      loadExams().catch((err) => {
+        if ((err as { status?: number })?.status === 401) {
+          setStudent(null);
+          setExams(null);
+          setError("로그인이 만료됐어요. 다시 로그인해주세요.");
+          return;
+        }
+        setError(err instanceof Error ? err.message : "회차를 불러오지 못했습니다.");
+      });
     }
   }, [live, student, exams, exam, loadExams]);
 
   const startExam = (next: StudentExam) => {
     setExam(next);
-    setAnswers({});
+    setAnswers(
+      next.submission
+        ? Object.fromEntries(Object.entries(next.submission.answers).map(([k, v]) => [Number(k), v]))
+        : {},
+    );
+    setReadOnly(Boolean(next.submission && !next.submission.editable));
     setCurrent(0);
     setConfirming(false);
     setResult(null);
@@ -1581,6 +1632,26 @@ function StudentMode({
     ? exam.questions.filter((q) => String(answers[q.id] ?? "").trim() !== "").length
     : 0;
   const unanswered = exam ? exam.questions.length - answeredCount : 0;
+
+  const changePassword = async () => {
+    setPwError("");
+    if (pwNew.length < 8) { setPwError("새 비밀번호는 8자 이상으로 정해주세요."); return; }
+    if (pwNew !== pwConfirm) { setPwError("새 비밀번호와 확인 입력이 달라요."); return; }
+    if (pwNew === pwCurrent) { setPwError("지금 비밀번호와 다른 비밀번호로 정해주세요."); return; }
+    try {
+      await fetchJson("/api/student/change-password", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword: pwCurrent, newPassword: pwNew }),
+      });
+      setStudent((prev) => (prev ? { ...prev, mustChangePassword: false } : prev));
+      setShowPwForm(false);
+      setPwCurrent(""); setPwNew(""); setPwConfirm("");
+      setPwNotice("비밀번호가 변경됐어요. 다음 로그인부터 새 비밀번호를 쓰세요.");
+      await onSessionChange();
+    } catch (err) {
+      setPwError(err instanceof Error ? err.message : "비밀번호를 바꾸지 못했습니다.");
+    }
+  };
 
   const submit = async () => {
     if (!exam) return;
@@ -1617,6 +1688,13 @@ function StudentMode({
       });
       setExams(null);
     } catch (err) {
+      if ((err as { status?: number })?.status === 401) {
+        setStudent(null);
+        setExam(null);
+        setExams(null);
+        setError("로그인이 만료됐어요. 다시 로그인한 뒤 답안을 다시 입력해 주세요.");
+        return;
+      }
       setError(err instanceof Error ? err.message : "제출하지 못했습니다.");
     }
   };
@@ -1649,7 +1727,7 @@ function StudentMode({
                     method: "POST",
                     body: JSON.stringify({ loginId, password }),
                   });
-                  setStudent(body.student as { id: number; name: string; school: string });
+                  setStudent(body.student as { id: number; name: string; school: string; mustChangePassword?: boolean });
                   await onSessionChange();
                 } catch (err) {
                   setError(err instanceof Error ? err.message : "로그인하지 못했습니다.");
@@ -1685,6 +1763,26 @@ function StudentMode({
                 {result.needsReview ? " · 서답형은 선생님 확인 후 확정돼요" : ""}
               </p>
             </div>
+            {result.needsReview && (
+              <div className="notice">서술형 답안은 선생님 확인 후 점수가 반영돼요. 지금 점수는 객관식 기준이에요.</div>
+            )}
+            {result.details.some((d) => !d.isCorrect) && (
+              <div className="wrong-list">
+                <h3>틀린 문항</h3>
+                {result.details.filter((d) => !d.isCorrect).map((d, i) => (
+                  <div className="list-row" key={i}>
+                    <div>
+                      <b>{d.label}번{d.qtype ? ` · ${d.qtype}` : ""}{d.kind === "서답형" ? " · 서술형" : ""}</b>
+                      <div className="meta">
+                        내 답: {d.myAnswer ? (d.kind === "객관식" ? `${d.myAnswer}번` : d.myAnswer) : "(무답)"}
+                        {d.needsReview ? " · 선생님 확인 대기" : ""}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                <p className="empty-note">틀린 문항은 종이 시험지와 함께 복습해 보세요.</p>
+              </div>
+            )}
             <div className="result-grid">
               {result.details.map((d, i) => (
                 <span key={i} className={`result-chip ${d.needsReview ? "blank" : d.isCorrect ? "ok" : "no"}`}>{d.label}</span>
@@ -1705,10 +1803,33 @@ function StudentMode({
             </div>
             <div className="exam-heading">
               <small>{exam.school ? `${exam.school} · ` : ""}{exam.title}</small>
-              <h1>답안 입력</h1>
+              <h1>{readOnly ? "내 답안 확인" : exam.submission ? "답안 수정" : "답안 입력"}</h1>
             </div>
+            {exam.submission && (
+              <div className="notice">
+                {formatSubmittedAt(exam.submission.submittedAt)} 제출 · {exam.submission.score}/{exam.submission.maxScore}점
+                {exam.submission.needsReview ? " · 서술형 확인 대기" : ""}
+                {readOnly ? ` · ${exam.submission.editBlockedReason}` : " · 회차가 열려 있는 동안 수정할 수 있어요."}
+              </div>
+            )}
+            {exam.submission && exam.submission.details.some((d) => !d.isCorrect) && (
+              <div className="wrong-list">
+                <h3>틀린 문항</h3>
+                {exam.submission.details.filter((d) => !d.isCorrect).map((d) => (
+                  <div className="list-row" key={d.questionId}>
+                    <div>
+                      <b>{d.label}번 · {d.qtype}{d.kind === "서답형" ? " · 서술형" : ""}</b>
+                      <div className="meta">
+                        내 답: {d.myAnswer ? (d.kind === "객관식" ? `${d.myAnswer}번` : d.myAnswer) : "(무답)"}
+                        {d.needsReview ? " · 선생님 확인 대기" : ""}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="progress-head">
-              <span>진행 현황</span>
+              <span>답한 문항</span>
               <span><b>{answeredCount}</b>/{exam.questions.length}</span>
             </div>
             <div className="progress-track">
@@ -1718,39 +1839,56 @@ function StudentMode({
               {exam.questions.map((q, i) => (
                 <button
                   key={q.id}
-                  className={`q-chip ${String(answers[q.id] ?? "").trim() !== "" ? "answered" : ""} ${current === i ? "current" : ""}`}
+                  className={`q-chip ${q.kind === "서답형" ? "written" : ""} ${String(answers[q.id] ?? "").trim() !== "" ? "answered" : ""} ${current === i ? "current" : ""}`}
+                  aria-label={`${q.label}번 ${q.kind === "서답형" ? "서술형" : "객관식"}${String(answers[q.id] ?? "").trim() !== "" ? ", 답함" : ", 미응답"}`}
                   onClick={() => setCurrent(i)}
                 >
                   {q.label}
+                  {q.kind === "서답형" && <span className="q-kind">서술</span>}
                 </button>
               ))}
             </div>
+            {exam.questions.some((q) => q.kind === "서답형") && (
+              <p className="q-legend">「서술」 표시 문항은 직접 써서 답해요. 제출 후 선생님 확인을 거쳐 점수가 반영돼요.</p>
+            )}
             {exam.questions[current] && (
               <div className="q-card">
                 <div className="q-card-head">
-                  <h2>{exam.questions[current].label}번</h2>
+                  <h2>
+                    {exam.questions[current].label}번{" "}
+                    <span className={`kind-badge ${exam.questions[current].kind === "서답형" ? "written" : ""}`}>
+                      {exam.questions[current].kind === "서답형" ? "서술형" : "객관식"}
+                    </span>
+                  </h2>
                   <p>
-                    {exam.questions[current].kind === "서답형" ? "답을 입력해 주세요" : "정답을 선택해 주세요"}
+                    {exam.questions[current].kind === "서답형" ? "답을 직접 써 주세요" : "정답을 선택해 주세요"}
                     {" · "}{exam.questions[current].points}점
                   </p>
                 </div>
-                {exam.questions[current].kind === "서답형" ? (
-                  <input
+                {exam.questions[current].kind === "서답형" && (
+                  <textarea
                     className="written-input"
+                    rows={4}
+                    readOnly={readOnly}
                     value={answers[exam.questions[current].id] ?? ""}
                     onChange={(e) => {
                       const qid = exam.questions[current].id;
                       setAnswers((prev) => ({ ...prev, [qid]: e.target.value }));
                       setConfirming(false);
                     }}
-                    placeholder="서답형 답 입력"
+                    placeholder="여기에 답을 써 주세요. 철자와 띄어쓰기를 확인하세요."
                   />
-                ) : (
+                )}
+                {exam.questions[current].kind === "서답형" && (
+                  <p className="written-note">서술형은 제출 후 선생님이 확인해서 점수를 반영해요. 바로 채점되지 않을 수 있어요.</p>
+                )}
+                {exam.questions[current].kind !== "서답형" &&
                   [1, 2, 3, 4, 5].map((n) => {
                     const q = exam.questions[current];
                     return (
                       <button
                         key={n}
+                        disabled={readOnly}
                         className={`option ${answers[q.id] === String(n) ? "selected" : ""}`}
                         onClick={() => {
                           const nextAnswers = { ...answers, [q.id]: String(n) };
@@ -1767,17 +1905,65 @@ function StudentMode({
                         <span className="radio" />
                       </button>
                     );
-                  })
-                )}
+                  })}
               </div>
             )}
             <div className="submit-dock">
               {error && <div className="warn">{error}</div>}
-              {unanswered > 0 && (confirming || answeredCount >= exam.questions.length / 2) && <div className="warn"><span className="warn-icon">!</span> 미응답 문항이 {unanswered}개 남아있습니다.</div>}
-              <button className="full-btn" onClick={submit}>
-                {confirming && unanswered > 0 ? "그래도 제출하기" : "제출하기"}
-              </button>
+              {unanswered > 0 && confirming && (
+                <div className="warn">
+                  <span className="warn-icon">!</span> 아직 답하지 않은 문항이 {unanswered}개 있어요.
+                  <button
+                    className="warn-jump"
+                    onClick={() => {
+                      const first = exam.questions.findIndex((q) => String(answers[q.id] ?? "").trim() === "");
+                      if (first !== -1) setCurrent(first);
+                    }}
+                  >
+                    첫 미응답으로 이동
+                  </button>
+                </div>
+              )}
+              {readOnly ? (
+                <button className="full-btn" onClick={() => { setExam(null); setExams(null); }}>회차 목록으로</button>
+              ) : (
+                <button className="full-btn" onClick={submit}>
+                  {confirming && unanswered > 0 ? "그래도 제출하기" : exam.submission ? "수정해서 다시 제출하기" : "제출하기"}
+                </button>
+              )}
             </div>
+          </>
+        ) : student && live && (student.mustChangePassword || showPwForm) ? (
+          <>
+            <div className="phone-top">
+              <button aria-label="돌아가기" onClick={() => { if (!student.mustChangePassword) { setShowPwForm(false); setPwError(""); } else onBack(); }}>‹</button>
+              <h1>비밀번호 변경</h1>
+              <span style={{ width: 28 }} />
+            </div>
+            <p className="meta" style={{ marginTop: 14 }}>
+              {student.mustChangePassword
+                ? "선생님께 받은 임시 비밀번호예요. 본인만 아는 새 비밀번호로 바꿔야 회차를 풀 수 있어요."
+                : "지금 비밀번호를 확인하고 새 비밀번호로 바꿔요."}
+            </p>
+            <form onSubmit={async (e) => { e.preventDefault(); await changePassword(); }}>
+              <div className="field">
+                <label htmlFor="pw-current">지금 비밀번호</label>
+                <input id="pw-current" type="password" value={pwCurrent} onChange={(e) => setPwCurrent(e.target.value)} autoComplete="current-password" />
+              </div>
+              <div className="field">
+                <label htmlFor="pw-new">새 비밀번호 (8자 이상)</label>
+                <input id="pw-new" type="password" value={pwNew} onChange={(e) => setPwNew(e.target.value)} autoComplete="new-password" />
+              </div>
+              <div className="field">
+                <label htmlFor="pw-confirm">새 비밀번호 확인</label>
+                <input id="pw-confirm" type="password" value={pwConfirm} onChange={(e) => setPwConfirm(e.target.value)} autoComplete="new-password" />
+              </div>
+              {pwError && <div className="warn">{pwError}</div>}
+              <button className="full-btn" type="submit">새 비밀번호로 바꾸기</button>
+            </form>
+            {!student.mustChangePassword && (
+              <button className="ghost-btn full-ghost" onClick={() => { setShowPwForm(false); setPwError(""); }}>취소</button>
+            )}
           </>
         ) : (
           <>
@@ -1787,28 +1973,41 @@ function StudentMode({
               <span style={{ width: 28 }} />
             </div>
             <p className="meta" style={{ marginTop: 14 }}>풀 회차를 선택하세요. 문제는 종이 시험지를 보세요.</p>
+            {pwNotice && <div className="notice">{pwNotice}</div>}
             {error && <div className="warn">{error}</div>}
             {!exams ? (
               <p className="empty-note">회차를 불러오는 중이에요…</p>
             ) : exams.length === 0 ? (
-              <p className="empty-note">열린 회차가 없어요.</p>
+              <p className="empty-note">지금 풀 수 있는 회차가 없어요. 선생님이 회차를 열면 여기에 나타나요.</p>
             ) : (
               exams.map((e) => (
                 <button
                   key={e.id}
                   className="exam-pick"
-                  disabled={e.alreadySubmitted || e.questions.length === 0}
+                  disabled={e.questions.length === 0}
                   onClick={() => startExam(e)}
                 >
                   <span>
                     <b>{e.title}</b>
-                    <small>{e.school || "전체 학교"} · {e.questions.length}문항</small>
+                    <small>
+                      {e.school || "전체 학교"} · {e.questions.length}문항
+                      {e.submission
+                        ? ` · ${formatSubmittedAt(e.submission.submittedAt)} 제출 · ${e.submission.score}/${e.submission.maxScore}점${e.submission.needsReview ? " · 서술형 확인 중" : ""}`
+                        : e.isOpen ? "" : " · 마감"}
+                    </small>
                   </span>
                   <span className={`status ${e.alreadySubmitted ? "done" : ""}`}>
-                    {e.alreadySubmitted ? "제출 완료" : "답안 입력"}
+                    {e.submission
+                      ? e.submission.editable ? "답안 확인·수정" : "답안 확인"
+                      : "답안 입력"}
                   </span>
                 </button>
               ))
+            )}
+            {live && (
+              <button className="ghost-btn full-ghost" onClick={() => { setShowPwForm(true); setPwNotice(""); setPwError(""); }}>
+                비밀번호 변경
+              </button>
             )}
             <button
               className="ghost-btn full-ghost"
@@ -1837,7 +2036,7 @@ function RoleSelect({
 }: {
   live: boolean;
   teacherAuthed: boolean;
-  student: { id: number; name: string; school: string } | null;
+  student: { id: number; name: string; school: string; mustChangePassword?: boolean } | null;
   parent: { id: number; name: string; school: string } | null;
   onPick: (mode: Mode) => void;
 }) {
@@ -1921,7 +2120,14 @@ function ParentMode({
     if ((parent || !live) && !view) {
       // 샘플 모드에서는 로그인 폼을 거치지 않아도 예시 리포트를 바로 보여준다.
       if (live) {
-        loadView().catch((err) => setError(err instanceof Error ? err.message : "리포트를 불러오지 못했습니다."));
+        loadView().catch((err) => {
+          if ((err as { status?: number })?.status === 401) {
+            setParent(null);
+            setError("로그인이 만료됐어요. 다시 로그인해주세요.");
+            return;
+          }
+          setError(err instanceof Error ? err.message : "리포트를 불러오지 못했습니다.");
+        });
       }
     }
   }, [live, parent, view, loadView]);

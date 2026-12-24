@@ -307,10 +307,7 @@ export function parentReport(data: DashboardData, studentId: number): string {
   if (student.predicted !== null && student.range) {
     lines.push(`예상 내신 점수: ${student.predicted}점 (예상 범위 ${student.range[0]}~${student.range[1]}점)`);
   }
-  const analysis = data.analyses[studentId];
-  if (analysis) {
-    lines.push("", "[오답 분석 요약]", analysis.slice(0, 800) + (analysis.length > 800 ? "…" : ""));
-  }
+  // 정답이 섞일 수 있는 오답 분석 원문은 학부모 리포트에 포함하지 않는다.
   lines.push("", "다음 수업에서는 취약 유형 중심으로 보강하겠습니다.");
   return lines.join("\n");
 }
@@ -384,6 +381,6 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
     student: child,
     submissions,
     report: parentReport(scoped, studentId),
-    analysis: data.analyses[studentId] ?? null,
+    analysis: null, // 정답 노출 방지를 위해 학부모 응답에서 제외
   };
 }
