@@ -19,10 +19,9 @@ interface SessionInfo {
 const nav: { key: View; label: string; icon: string }[] = [
   { key: "dashboard", label: "대시보드", icon: "home" },
   { key: "overview", label: "학습 현황", icon: "clipboard" },
-  { key: "students", label: "학생 관리", icon: "users" },
-  { key: "exams", label: "과제 · 시험", icon: "file" },
-  { key: "prediction", label: "내신 점수 예측", icon: "trend" },
   { key: "stats", label: "성적 통계", icon: "chart" },
+  { key: "exams", label: "과제 시험", icon: "file" },
+  { key: "students", label: "학생 관리", icon: "users" },
   { key: "settings", label: "설정", icon: "gear" },
 ];
 
@@ -41,6 +40,7 @@ const iconPaths: Record<string, string[]> = {
   sliders: ["M4 6h10", "M18 6h2", "M16 4v4", "M4 12h4", "M12 12h8", "M10 10v4", "M4 18h13", "M21 18h-1", "M18 16v4"],
   calendar: ["M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z", "M3 10h18", "M8 2v4", "M16 2v4"],
   refresh: ["M21 12a9 9 0 1 1-2.6-6.4", "M21 3v6h-6"],
+  book: ["M4 19.5A2.5 2.5 0 0 1 6.5 17H20", "M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"],
   logout: ["M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4", "m16 17 5-5-5-5", "M21 12H9"],
 };
 
@@ -63,7 +63,7 @@ function KpiMiniChart({ values, kind }: { values: number[]; kind: "bars" | "line
       <svg className="kpi-chart" viewBox="0 0 64 36" aria-hidden="true">
         {shown.map((v, i) => {
           const h = Math.max(3, (v / max) * 30);
-          return <rect key={i} x={i * bw + 2} y={34 - h} width={Math.max(4, bw - 5)} height={h} rx="2.5" fill={v === max ? "#4f46e5" : "#c7d2fe"} />;
+          return <rect key={i} x={i * bw + 2} y={34 - h} width={Math.max(4, bw - 5)} height={h} rx="2.5" fill={v === max ? "#333d4d" : "#d7dde5"} />;
         })}
       </svg>
     );
@@ -82,9 +82,15 @@ function KpiMiniChart({ values, kind }: { values: number[]; kind: "bars" | "line
 }
 
 const schoolDot: Record<string, string> = {
-  대명여고: "#4f46e5",
-  금정여고: "#0f9d63",
+  대명여고: "#3b82f6",
+  금정여고: "#10b981",
   용인고: "#f59e0b",
+};
+
+const schoolChip: Record<string, { bg: string; fg: string }> = {
+  대명여고: { bg: "#e3efff", fg: "#2563eb" },
+  금정여고: { bg: "#dcf5e9", fg: "#047857" },
+  용인고: { bg: "#fdf0d5", fg: "#b45309" },
 };
 
 async function fetchJson(url: string, init?: RequestInit): Promise<Record<string, unknown>> {
@@ -103,20 +109,70 @@ function initials(name: string) {
   return name.slice(1) || name;
 }
 
-function Sparkline({ data, danger }: { data: number[]; danger?: boolean }) {
+function TrendChart({ data, danger }: { data: number[]; danger?: boolean }) {
   if (data.length < 2) return <span className="empty-note">추이 기록 부족</span>;
-  const min = Math.min(...data) - 3;
-  const max = Math.max(...data) + 3;
-  const points = data
-    .map((v, i) => `${(i / (data.length - 1)) * 86},${30 - ((v - min) / Math.max(1, max - min)) * 26}`)
-    .join(" ");
-  const color = danger ? "#e11d48" : "#0f9d63";
+  const w = 260;
+  const h = 54;
+  const min = Math.min(...data) - 4;
+  const max = Math.max(...data) + 4;
+  const pts = data.map((v, i) => [
+    4 + (i / (data.length - 1)) * (w - 8),
+    h - 6 - ((v - min) / Math.max(1, max - min)) * (h - 14),
+  ]);
+  const line = pts.map((p) => p.join(",")).join(" ");
+  const color = danger ? "#e03131" : "#3f4756";
   return (
-    <svg width="88" height="34" viewBox="0 0 88 34" aria-hidden="true">
-      <polyline points={`${points} 86,34 0,34`} fill={color} opacity="0.1" stroke="none" />
-      <polyline points={points} fill="none" stroke={color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+    <svg className="trend-chart" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
+      <polygon points={`${line} ${w - 4},${h} 4,${h}`} fill={color} opacity="0.07" />
+      <polyline points={line} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      {pts.map(([x, y], i) => (
+        <circle key={i} cx={x} cy={y} r="2.6" fill={color} />
+      ))}
     </svg>
   );
+}
+
+function StudentCard({ s, onOpen }: { s: StudentSummary; onOpen: () => void }) {
+  const chip = schoolChip[s.school] ?? { bg: "#eef1f4", fg: "#4e5968" };
+  const falling = s.trend !== null && s.trend < 0;
+  return (
+    <button className={`card student-card ${s.care ? "care" : ""}`} onClick={onOpen}>
+      <span className="student-card-top">
+        <span className="student-name-line">
+          <b>{s.name}</b>
+          <span className="school-chip" style={{ background: chip.bg, color: chip.fg }}>{s.school || "학교 미입력"}</span>
+        </span>
+        <span className="student-predicted">
+          <small>예상 점수</small>
+          <b>{s.predicted === null ? "—" : `${s.predicted}점`}</b>
+        </span>
+      </span>
+      <span className="chips">
+        {s.weak.length > 0
+          ? s.weak.map((w) => <span className="chip chip-weak" key={w}>{w}</span>)
+          : <span className="empty-note">오답 기록 없음</span>}
+      </span>
+      <span className="trend-head">
+        <span>정답률 추이</span>
+        <b className={falling ? "down" : ""}>{s.accuracy === null ? "—" : `${s.accuracy}%`}</b>
+      </span>
+      <TrendChart data={s.spark} danger={s.care || falling} />
+    </button>
+  );
+}
+
+function formatRelative(iso: string) {
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return "";
+  const diff = Date.now() - t;
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return "방금 전";
+  if (min < 60) return `${min}분 전`;
+  const hour = Math.floor(min / 60);
+  if (hour < 24) return `${hour}시간 전`;
+  const day = Math.floor(hour / 24);
+  if (day < 7) return `${day}일 전`;
+  return formatSubmittedAt(iso);
 }
 
 function LineChart({ data }: { data: number[] }) {
@@ -142,13 +198,13 @@ function LineChart({ data }: { data: number[] }) {
       })}
       {data.length > 1 && (
         <>
-          <polygon points={`${line} ${w - pad},${h - 28} ${pad},${h - 28}`} fill="#4f46e5" opacity="0.1" />
-          <polyline points={line} fill="none" stroke="#4f46e5" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          <polygon points={`${line} ${w - pad},${h - 28} ${pad},${h - 28}`} fill="#333d4d" opacity="0.1" />
+          <polyline points={line} fill="none" stroke="#333d4d" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
         </>
       )}
       {points.map(([x, y], i) => (
         <g key={i}>
-          <circle cx={x} cy={y} r="4.5" fill="#fff" stroke="#4f46e5" strokeWidth="2.5" />
+          <circle cx={x} cy={y} r="4.5" fill="#fff" stroke="#333d4d" strokeWidth="2.5" />
           <text x={x} y={h - 8} fontSize="11" fill="#9a9ab0" textAnchor="middle">{i + 1}회</text>
         </g>
       ))}
@@ -244,6 +300,8 @@ export default function Home() {
   const openExams = (data?.exams ?? []).filter((e) => e.isOpen);
   const careStudents = students.filter((s) => s.care);
   const recentSubmissions = (data?.submissions ?? []).slice(0, 8);
+  const missingTotal = openExams.reduce((a, e) => a + Math.max(0, e.totalStudents - e.submittedCount), 0);
+  const dashStudents = [...students].sort((a, b) => (a.predicted ?? 999) - (b.predicted ?? 999));
   // 성적 통계 (전체 학생 기준, 기록 있는 학생만 평균에 포함)
   const schoolNames = Array.from(
     new Set([
@@ -374,42 +432,30 @@ export default function Home() {
 
   return (
     <div className="shell">
-      <aside className="sidebar">
-        <div className="logo">
-          <span className="logo-mark"><Icon name="cap" size={21} /></span> Edu English
+      <header className="topbar">
+        <button className="logo" onClick={() => setView("dashboard")} aria-label="대시보드로">
+          <span className="logo-mark"><Icon name="book" size={22} /></span> 내신 노트
+        </button>
+        <nav className="topnav" aria-label="선생님 메뉴">
+          {nav.map((item) => (
+            <button
+              key={item.key}
+              className={`nav-item ${view === item.key || (item.key === "stats" && view === "prediction") || (item.key === "overview" && view === "detail") ? "active" : ""}`}
+              onClick={() => setView(item.key)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+        <div className="topbar-right">
+          <span className="topbar-date">
+            {new Date().toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" })}
+          </span>
+          <button className="icon-btn" aria-label="새로고침" onClick={() => refresh().catch((e) => setNotice(String(e.message ?? e)))}><Icon name="refresh" size={17} /></button>
+          <button className={`icon-btn ${pendingCount > 0 ? "has-dot" : ""}`} aria-label="채점 확인 대기 보기" onClick={() => setView("exams")}><Icon name="bell" size={18} /></button>
+          <button className="new-exam-btn" onClick={() => setView("exams")}>새 회차</button>
         </div>
-        {nav.map((item, i) => (
-          <button
-            key={`${item.label}-${i}`}
-            className={`nav-item ${view === item.key ? "active" : ""}`}
-            onClick={() => setView(item.key)}
-          >
-            <span className="nav-icon"><Icon name={item.icon} size={20} /></span>
-            {item.label}
-          </button>
-        ))}
-        <div className="sidebar-foot">
-          <div className="teacher">
-            <span className="avatar teacher-avatar">권</span>
-            <span className="teacher-text">
-              권성현 선생님
-              <small>관리자</small>
-            </span>
-            <span className="teacher-actions">
-              <button aria-label="설정" onClick={() => setView("settings")}><Icon name="gear" size={17} /></button>
-            </span>
-          </div>
-          <button className="student-mode-btn" onClick={() => setMode("student")}>
-            학생 화면 보기
-          </button>
-          <button className="student-mode-btn" onClick={() => setMode("parent")}>
-            학부모 화면 보기
-          </button>
-          <button className="student-mode-btn" onClick={() => setMode("entry")}>
-            역할 선택으로
-          </button>
-        </div>
-      </aside>
+      </header>
 
       <main className="main">
         {!live && (
@@ -425,134 +471,123 @@ export default function Home() {
         ) : (
           <>
             {view === "dashboard" && (
-              <>
-                <div className="page-head">
-                  <div>
-                    <h1 className="page-title">대시보드</h1>
-                    <p className="page-subtitle">오늘 처리할 일과 제출 상황을 한눈에 봐요.</p>
-                  </div>
-                  <div className="head-actions">
-                    <span className="data-mode">{live ? "실제 데이터" : "샘플 데이터"}</span>
-                    <button className="icon-btn" aria-label="새로고침" onClick={() => refresh().catch((e) => setNotice(String(e.message ?? e)))}><Icon name="refresh" size={18} /></button>
-                    <button className={`icon-btn ${pendingCount > 0 ? "has-dot" : ""}`} aria-label="채점 확인 대기 보기" onClick={() => setView("exams")}><Icon name="bell" size={19} /></button>
-                    <button className="icon-btn" aria-label="설정" onClick={() => setView("settings")}><Icon name="gear" size={19} /></button>
-                    <span className="avatar head-avatar">권</span>
-                  </div>
-                </div>
-
-                <section className="banner">
-                  <div className="banner-title">
-                    <h2><Icon name="calendar" size={20} /> 오늘 할 일</h2>
-                    <span className="live-pill">1분마다 자동 갱신</span>
-                    <button className="banner-go" onClick={() => setView("exams")}>바로 가기 →</button>
-                  </div>
-                  <div className="banner-grid">
-                    <button type="button" className="banner-stat banner-stat-btn" onClick={() => setView("exams")}>
-                      <small>채점 확인 대기</small><b>{pendingCount}건</b>
-                      <span>{pendingCount > 0 ? "서답형 확인이 필요해요 →" : "처리할 항목이 없어요"}</span>
+              <div className="dash-layout">
+                <div className="dash-main">
+                  <div className="dash-top-row">
+                    <section className="card todo-card">
+                      <div className="card-head">
+                        <h3>오늘 할 일</h3>
+                        <span className="live-pill">1분마다 자동 갱신</span>
+                      </div>
+                      <button className="todo-row" onClick={() => setView("exams")}>
+                        <span className={`todo-check ${pendingCount === 0 ? "done" : ""}`} aria-hidden="true" />
+                        <span className="todo-label">서술형 채점 확인</span>
+                        <b>{pendingCount}건</b>
+                      </button>
+                      <button
+                        className="todo-row"
+                        onClick={() => {
+                          if (careStudents[0]) { setSelectedId(careStudents[0].id); setView("detail"); }
+                          else setView("overview");
+                        }}
+                      >
+                        <span className={`todo-check ${careStudents.length === 0 ? "done" : ""}`} aria-hidden="true" />
+                        <span className="todo-label">약점 클리닉 배정</span>
+                        <b>{careStudents.length}명</b>
+                      </button>
+                      <button className="todo-row" onClick={() => setView("exams")}>
+                        <span className={`todo-check ${missingTotal === 0 ? "done" : ""}`} aria-hidden="true" />
+                        <span className="todo-label">미제출 확인</span>
+                        <b>{missingTotal}건</b>
+                      </button>
+                    </section>
+                    <button className="card stat-card" onClick={() => setView("exams")}>
+                      <small>채점 대기</small>
+                      <b>{pendingCount}건</b>
+                      <span>{pendingCount > 0 ? "서답형 확인이 필요해요" : "처리할 항목이 없어요"}</span>
                     </button>
-                    <button type="button" className="banner-stat banner-stat-btn" onClick={() => setView("overview")}>
-                      <small>집중 케어</small><b>{careStudents.length}명</b>
-                      <span>{careStudents.length > 0 ? `${careStudents[0].name} 학생 집중 관리 필요 →` : "집중 관리 대상이 없어요"}</span>
-                    </button>
-                    <button type="button" className="banner-stat banner-stat-btn" onClick={() => document.getElementById("recent-submissions")?.scrollIntoView({ behavior: "smooth" })}>
-                      <small>최근 제출</small><b>{recentCount}건</b>
-                      <span>최근 7일 제출 기준 ↓</span>
+                    <button className="card stat-card" onClick={() => setView("overview")}>
+                      <small>집중 케어{careStudents.length > 0 && <span className="care-dot" aria-hidden="true" />}</small>
+                      <b>{careStudents.length}명</b>
+                      <span>{careStudents.length > 0 ? `${careStudents[0].name} 학생부터 확인` : "집중 관리 대상이 없어요"}</span>
                     </button>
                   </div>
-                </section>
 
-
-                <div className="quick-row">
-                  <button className="primary-btn" onClick={() => setView("exams")}>＋ 회차 등록</button>
-                  <button className="ghost-btn" onClick={() => setView("exams")}>채점 확인 대기 {pendingCount}건 처리</button>
-                  <button
-                    className="ghost-btn"
-                    onClick={() => {
-                      if (careStudents[0]) { setSelectedId(careStudents[0].id); setView("detail"); }
-                      else setView("overview");
-                    }}
-                  >
-                    {careStudents.length > 0 ? `집중 케어 ${careStudents[0].name} 학생 확인` : "집중 케어 학생 없음"}
-                  </button>
-                </div>
-
-                <div className="dash-grid">
-                  <section className="card chart-card">
-                    <h3>열린 회차 제출 현황</h3>
+                  <section className="card chart-card dash-section">
+                    <h3>열린 시험 회차별 제출 현황</h3>
                     {openExams.length === 0 ? (
-                      <p className="empty-note">열린 회차가 없어요. 과제·시험에서 회차를 등록하세요.</p>
+                      <p className="empty-note">열린 회차가 없어요. 새 회차 버튼으로 회차를 등록하세요.</p>
                     ) : (
                       openExams.map((exam) => {
                         const pct = exam.totalStudents > 0
                           ? Math.min(100, Math.round((exam.submittedCount / exam.totalStudents) * 100))
                           : 0;
-                        const missing = Math.max(0, exam.totalStudents - exam.submittedCount);
                         return (
-                          <button key={exam.id} className="dash-row" onClick={() => setView("exams")}>
-                            <span className="dash-row-main">
-                              <b>{exam.title}</b>
-                              <small>{exam.school || "전체 학교"} · 제출 {exam.submittedCount}/{exam.totalStudents}명{missing > 0 ? ` · 미제출 ${missing}명` : " · 전원 제출"}</small>
-                              <span className="bar-track dash-bar">
-                                <span className="bar-fill" style={{ display: "block", width: `${pct}%`, background: missing > 0 ? "var(--violet)" : "#10b981" }} />
-                              </span>
+                          <button key={exam.id} className="exam-progress-row" onClick={() => setView("exams")}>
+                            <span className="exam-progress-title">{exam.title}</span>
+                            <span className="bar-track exam-progress-bar">
+                              <span className="bar-fill" style={{ display: "block", width: `${pct}%`, background: "#333d4d" }} />
                             </span>
-                            <b className="dash-pct">{pct}%</b>
+                            <span className="exam-progress-count">{exam.submittedCount} / {exam.totalStudents}명 ({pct}%)</span>
                           </button>
                         );
                       })
                     )}
                   </section>
 
-                  <section className="card chart-card">
-                    <h3>집중 케어 학생</h3>
-                    {careStudents.length === 0 ? (
-                      <p className="empty-note">지금은 집중 케어 대상이 없어요.</p>
-                    ) : (
-                      careStudents.map((s) => (
-                        <button
-                          key={s.id}
-                          className="dash-row"
-                          onClick={() => { setSelectedId(s.id); setView("detail"); }}
-                        >
-                          <span className="who">
-                            <span className="avatar" style={{ background: schoolDot[s.school] ?? "#64748b" }}>{initials(s.name)}</span>
-                            <span>
-                              <b>{s.name}</b>
-                              <small><span className="dot" style={{ background: schoolDot[s.school] ?? "#9a9ab0" }} />{s.school || "학교 미입력"}{s.weak.length > 0 ? ` · 약점 ${s.weak.join(", ")}` : ""}</small>
-                            </span>
-                          </span>
-                          <span className="dash-score">
-                            <b>{s.accuracy === null ? "—" : `${s.accuracy}%`}</b>
-                            <small>{s.predicted === null ? "예상 —" : `예상 ${s.predicted}점`}</small>
-                          </span>
-                        </button>
-                      ))
-                    )}
-                  </section>
+                  <div className="dash-section-head">
+                    <h3>학생 현황</h3>
+                    <span className="school-legend">
+                      {Object.entries(schoolDot).map(([name, color]) => (
+                        <span key={name}><span className="dot" style={{ background: color }} />{name}</span>
+                      ))}
+                    </span>
+                  </div>
+                  {dashStudents.length === 0 ? (
+                    <p className="empty-note">등록된 학생이 없어요. 학생 관리에서 추가하세요.</p>
+                  ) : (
+                    <section className="student-grid dash-students">
+                      {dashStudents.map((s) => (
+                        <StudentCard key={s.id} s={s} onOpen={() => { setSelectedId(s.id); setView("detail"); }} />
+                      ))}
+                    </section>
+                  )}
                 </div>
 
-                <section className="card chart-card dash-recent" id="recent-submissions">
-                  <h3>최근 제출</h3>
+                <aside className="card recent-card" id="recent-submissions">
+                  <div className="card-head">
+                    <h3>최근 제출 목록</h3>
+                    <span className="recent-count">최근 7일 {recentCount}건</span>
+                  </div>
                   {recentSubmissions.length === 0 ? (
                     <p className="empty-note">아직 제출 기록이 없어요. 학생이 답안을 제출하면 여기에 떠요.</p>
                   ) : (
-                    recentSubmissions.map((sub) => (
-                      <button key={sub.id} className="dash-row" onClick={() => setView("exams")}>
-                        <span className="dash-row-main">
-                          <b>{sub.studentName}</b>
-                          <small>{sub.examTitle}{formatSubmittedAt(sub.submittedAt) ? ` · ${formatSubmittedAt(sub.submittedAt)}` : ""}</small>
-                        </span>
-                        <span className="dash-score">
-                          <b>{sub.score}/{sub.maxScore}점</b>
-                          {sub.needsReview && <span className="tag amber">서답 확인 대기</span>}
-                        </span>
-                      </button>
-                    ))
+                    recentSubmissions.map((sub) => {
+                      const stu = students.find((x) => x.id === sub.studentId);
+                      const chip = schoolChip[stu?.school ?? ""] ?? { bg: "#eef1f4", fg: "#4e5968" };
+                      return (
+                        <button key={sub.id} className="recent-row" onClick={() => setView("exams")}>
+                          <span className="recent-main">
+                            <span className="recent-name-line">
+                              <b>{sub.studentName}</b>
+                              {stu?.school && (
+                                <span className="school-chip" style={{ background: chip.bg, color: chip.fg }}>
+                                  <span className="dot" style={{ background: schoolDot[stu.school] ?? "#9aa4b2" }} />{stu.school}
+                                </span>
+                              )}
+                            </span>
+                            <small>{sub.examTitle} · {formatRelative(sub.submittedAt)}</small>
+                          </span>
+                          <span className={`tag ${sub.needsReview ? "red" : "gray"}`}>{sub.needsReview ? "채점 대기" : "완료"}</span>
+                        </button>
+                      );
+                    })
                   )}
-                </section>
-              </>
+                  <button className="recent-all" onClick={() => setView("exams")}>전체 보기</button>
+                </aside>
+              </div>
             )}
+
 
             {view === "overview" && (
               <>
@@ -607,42 +642,7 @@ export default function Home() {
                     {[...filtered]
                       .sort((a, b) => (a.predicted ?? 999) - (b.predicted ?? 999))
                       .map((s) => (
-                        <button
-                          key={s.id}
-                          className={`card student-card ${s.care ? "care" : ""}`}
-                          onClick={() => { setSelectedId(s.id); setView("detail"); }}
-                        >
-                          {s.care ? <span className="care-badge">집중 케어</span> : (s.accuracy ?? 0) >= 85 ? <span className="excellent-badge">우수</span> : null}
-                          <div className="who">
-                            <span className="avatar" style={{ background: schoolDot[s.school] ?? "#64748b" }}>{initials(s.name)}</span>
-                            <span>
-                              <b>{s.name}</b>
-                              <small><span className="dot" style={{ background: schoolDot[s.school] ?? "#9a9ab0" }} />{s.school || "학교 미입력"}{s.grade ? ` · ${s.grade}` : ""}</small>
-                            </span>
-                          </div>
-                          <div className="big-acc">
-                            <span>
-                              <b>{s.accuracy === null ? "—" : `${s.accuracy}%`}</b>
-                              {s.trend !== null && (
-                                <span className={`trend ${s.trend >= 0 ? "up" : "down"}`}>
-                                  {s.trend >= 0 ? "↗" : "↘"} {s.trend >= 0 ? "+" : ""}{s.trend}%p
-                                </span>
-                              )}
-                            </span>
-                            <Sparkline data={s.spark} danger={s.care} />
-                          </div>
-                          <div className="chips">
-                            {s.weak.length > 0
-                              ? s.weak.map((w, wi) => <span className={`chip ${wi === 0 ? "chip-strong" : "chip-mild"}`} key={w}>{w}</span>)
-                              : <span className="empty-note">오답 기록 없음</span>}
-                          </div>
-                          <div className="predicted-line">
-                            <span>{s.predicted === null ? "예상 —" : <>예상 <b>{s.predicted}점</b></>}</span>
-                            <span className="bar-track predicted-track">
-                              <span className="bar-fill" style={{ display: "block", width: `${s.predicted ?? 0}%`, background: s.predicted === null ? "#e2e8f0" : barColor(s.predicted) }} />
-                            </span>
-                          </div>
-                        </button>
+                        <StudentCard key={s.id} s={s} onOpen={() => { setSelectedId(s.id); setView("detail"); }} />
                       ))}
                   </section>
                 )}
@@ -727,6 +727,7 @@ export default function Home() {
                 </div>
                 <div className="head-row">
                   <span className="dash-sub">기록 있는 학생만 평균에 들어가요.</span>
+                  <button className="ghost-btn" onClick={() => setView("prediction")}>내신 점수 예측 보기 →</button>
                   <div className="refresh">
                     <button aria-label="새로고침" onClick={() => refresh().catch((e) => setNotice(String(e.message ?? e)))}>⟳</button>
                     {live ? "실제 데이터" : "샘플 데이터"}
@@ -925,6 +926,14 @@ export default function Home() {
                   </div>
                 </div>
                 <section className="card list-card">
+                  <div className="list-row">
+                    <div><b>화면 전환</b><div className="meta">학생·학부모 화면을 확인하거나 역할 선택으로 돌아가요.</div></div>
+                    <span className="head-actions">
+                      <button className="ghost-btn" onClick={() => setMode("student")}>학생 화면</button>
+                      <button className="ghost-btn" onClick={() => setMode("parent")}>학부모 화면</button>
+                      <button className="ghost-btn" onClick={() => setMode("entry")}>역할 선택</button>
+                    </span>
+                  </div>
                   <div className="list-row">
                     <div>
                       <b>데이터 연결</b>
