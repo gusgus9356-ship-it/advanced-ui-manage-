@@ -96,6 +96,18 @@ export function checkTeacherPassword(password: string): boolean {
   return timingSafeEqual(a, b);
 }
 
+/**
+ * english-exam-bot 자동 동기화 전용 비밀값 비교.
+ * Vercel 환경변수 PIPELINE_SYNC_SECRET과 파이프라인 로컬 비밀 파일이 같아야 한다.
+ */
+export function checkPipelineSyncSecret(secret: string | null): boolean {
+  const expected = process.env.PIPELINE_SYNC_SECRET ?? "";
+  if (!expected || !secret) return false;
+  const a = createHmac("sha256", "edudash-pipeline-sync").update(secret).digest();
+  const b = createHmac("sha256", "edudash-pipeline-sync").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
 // ---------------------------------------------------------------------
 // 학생 비밀번호 (Streamlit 앱과 동일 형식)
 // ---------------------------------------------------------------------

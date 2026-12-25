@@ -6,8 +6,9 @@ export const dynamic = "force-dynamic";
 
 /**
  * 서답형 채점 확인 반영.
- * body: { submissionId, decisions: { [submissionAnswerId]: boolean } }
- * 점수를 다시 계산해 submissions와 연결된 assessments에 반영한다.
+ * body: { submissionId, decisions: { [submissionAnswerId]: boolean | number } }
+ * boolean은 만점/0점, number는 부분점수다. 점수를 다시 계산해
+ * submissions와 연결된 assessments에 반영한다.
  */
 export async function POST(request: Request) {
   const denied = await requireTeacher();
@@ -46,8 +47,17 @@ export async function POST(request: Request) {
     let earned = Number(a.earned);
     let review = Boolean(a.needs_review);
     if (String(a.id) in decisions) {
-      const correct = Boolean(decisions[String(a.id)]);
-      earned = correct ? (pointsById.get(Number(a.question_id)) ?? 0) : 0;
+      const decision = decisions[String(a.id)];
+      const points = pointsById.get(Number(a.question_id)) ?? 0;
+      if (typeof decision === "number") {
+        if (!Number.isFinite(decision) || decision < 0 || decision > points) {
+          return jsonError(`부분점수는 0점부터 ${points}점 사이로 입력하세요.`);
+        }
+        earned = Math.round(decision * 100) / 100;
+      } else {
+        earned = decision ? points : 0;
+      }
+      const correct = points > 0 && earned >= points;
       review = false;
       const { error } = await db
         .from("submission_answers")

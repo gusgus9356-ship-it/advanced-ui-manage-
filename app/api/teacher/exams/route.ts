@@ -26,14 +26,20 @@ export async function POST(request: Request) {
   } catch (err) {
     return jsonError(err instanceof Error ? err.message : "정답 문자열을 해석하지 못했습니다.");
   }
-  const writtenCount = Math.max(0, Math.min(20, Number(body.writtenCount ?? 0) || 0));
+  const writtenCount = Math.max(0, Math.min(500, Math.floor(Number(body.writtenCount ?? 0) || 0)));
   if (answers.length === 0 && writtenCount === 0) {
     return jsonError("객관식 정답이나 서답형 개수를 입력하세요.");
+  }
+  if (answers.length + writtenCount > 500) {
+    return jsonError("한 회차는 최대 500문항까지 등록할 수 있어요.");
   }
   const qtypes = String(body.qtypes ?? "")
     .split(/[,\n]/)
     .map((t) => t.trim())
     .filter(Boolean);
+  if (qtypes.length > 0 && qtypes.length !== answers.length) {
+    return jsonError(`유형이 ${qtypes.length}개예요. 객관식 ${answers.length}문항과 개수를 맞춰주세요.`);
+  }
   const objectivePoints = Number(body.objectivePoints ?? 3) || 3;
   const writtenPoints = Number(body.writtenPoints ?? 5) || 5;
   const writtenAnswers = String(body.writtenAnswers ?? "").split("\n").map((a) => a.trim());

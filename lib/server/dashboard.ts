@@ -147,13 +147,25 @@ export async function selectExams(columns = "id,title,school,is_open,created_at"
   }
 }
 
+/** 문항 조회. rubric 컬럼(schema_v7.sql)이 아직 없으면 채점 기준만 비워 둔다. */
+async function selectExamQuestions(): Promise<Row[]> {
+  try {
+    return await selectAll("exam_questions", "id,exam_id,label,answer,points,qtype,rubric");
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("rubric")) {
+      return selectAll("exam_questions", "id,exam_id,label,answer,points,qtype");
+    }
+    throw err;
+  }
+}
+
 export async function liveDashboard(): Promise<DashboardData> {
   const [students, assessments, wrongs, exams, questions, submissions, subAnswers, analyses] = await Promise.all([
     selectStudents(),
     selectAll("assessments", "id,student_id,title,score,max_score,taken_at", { column: "taken_at", ascending: true }),
     selectAll("wrong_answers", "id,student_id,qtype,topic,count,note,created_at", { column: "created_at", ascending: false }),
     selectExams(),
-    selectAll("exam_questions", "id,exam_id,label,answer,points"),
+    selectExamQuestions(),
     selectAll("submissions", "id,exam_id,student_id,score,max_score,needs_review,submitted_at", { column: "submitted_at", ascending: false }),
     selectAll("submission_answers", "id,submission_id,question_id,answer,is_correct,earned,needs_review"),
     selectAll("wrong_analyses", "id,student_id,content,created_at", { column: "created_at", ascending: false }),
@@ -234,7 +246,10 @@ export async function liveDashboard(): Promise<DashboardData> {
   const examTitle = new Map(exams.map((e) => [Number(e.id), String(e.title)]));
   const studentName = new Map(students.map((s) => [Number(s.id), String(s.name)]));
 
-  const pendingBySubmission = new Map<number, { id: number; label: string; answer: string; correctAnswer: string; points: number }[]>();
+  const pendingBySubmission = new Map<
+    number,
+    { id: number; label: string; answer: string; correctAnswer: string; points: number; qtype: string; rubric: string; earned: number }[]
+  >();
   for (const a of subAnswers) {
     if (!a.needs_review) continue;
     const q = questionById.get(Number(a.question_id));
@@ -245,6 +260,9 @@ export async function liveDashboard(): Promise<DashboardData> {
       answer: String(a.answer || ""),
       correctAnswer: String(q?.answer ?? ""),
       points: Number(q?.points ?? 0),
+      qtype: String(q?.qtype || "서답형"),
+      rubric: String(q?.rubric || ""),
+      earned: Number(a.earned ?? 0),
     });
     pendingBySubmission.set(Number(a.submission_id), list);
   }

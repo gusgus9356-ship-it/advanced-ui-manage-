@@ -1,1 +1,24 @@
-{"dependencies":{"@supabase/supabase-js":"^2.49.0","next":"^15.1.0","react":"^19.0.0","react-dom":"^19.0.0"},"devDependencies":{"@types/node":"^22.0.0","@types/react":"^19.0.0","@types/react-dom":"^19.0.0","typescript":"^5.7.0"},"name":"student-manager-next","private":true,"scripts":{"build":"next build","dev":"next dev","lint":"next lint","start":"next start"},"version":"0.1.0"}
+{
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.0",
+    "next": "^15.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.0"
+  },
+  "name": "student-manager-next",
+  "private": true,
+  "scripts": {
+    "build": "next build",
+    "dev": "next dev",
+    "lint": "next lint",
+    "start": "next start",
+    "test:parser": "tsc lib/server/verified.ts lib/server/grading.ts --outDir .test-build --module nodenext --target es2022 --moduleResolution nodenext --skipLibCheck && node tests/verified-parser.test.mjs"
+  },
+  "version": "0.1.0"
+}

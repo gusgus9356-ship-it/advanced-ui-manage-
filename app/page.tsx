@@ -17,6 +17,15 @@ interface SessionInfo {
   telegramConfigured: boolean;
 }
 
+interface ImportPreview {
+  title: string;
+  questionCount: number;
+  objectiveCount: number;
+  writtenCount: number;
+  maxScore: number;
+  warnings: string[];
+}
+
 const nav: { key: View; label: string; icon: string }[] = [
   { key: "dashboard", label: "대시보드", icon: "home" },
   { key: "overview", label: "학습 현황", icon: "clipboard" },
@@ -1404,6 +1413,11 @@ function ExamsView({
   const [writtenAnswers, setWrittenAnswers] = useState("");
   const [analysisBusy, setAnalysisBusy] = useState<number | null>(null);
   const [analysisResult, setAnalysisResult] = useState<Record<number, string>>({});
+  const [importFile, setImportFile] = useState<{ name: string; markdown: string } | null>(null);
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const [reviewScores, setReviewScores] = useState<Record<number, string>>({});
 
   const pending = data.submissions.filter((s) => s.needsReview);
   const answerCount = [...answerString].filter((ch) => "12345①②③④⑤".includes(ch)).length;
@@ -1418,6 +1432,104 @@ function ExamsView({
           <p className="page-subtitle">회차 등록과 서답형 채점 확인을 해요.</p>
         </div>
       </div>
+
+      <section className="card form-card">
+        <h3>verified 파일 자동 등록</h3>
+        <p className="meta">
+          파이프라인이 만든 verified 파일을 고르면 문항 수와 상관없이 정답·유형·문항별 배점을 읽어요.
+          서답형 소문항은 따로 나눠 입력받습니다. 파이프라인 자동 동기화가 켜지면 이 과정도 자동으로 됩니다.
+        </p>
+        <div className="form-grid">
+          <input
+            type="file"
+            accept=".md,text/markdown,text/plain"
+            aria-label="verified markdown 파일"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              setImportPreview(null);
+              if (!file) {
+                setImportFile(null);
+                return;
+              }
+              try {
+                const markdown = await file.text();
+                setImportFile({ name: file.name, markdown });
+                setImportBusy(true);
+                const body = await fetchJson("/api/teacher/exams/import", {
+                  method: "POST",
+                  body: JSON.stringify({ markdown, fileName: file.name, school: examSchool, dryRun: true }),
+                });
+                setImportPreview({
+                  title: String(body.title ?? file.name),
+                  questionCount: Number(body.questionCount ?? 0),
+                  objectiveCount: Number(body.objectiveCount ?? 0),
+                  writtenCount: Number(body.writtenCount ?? 0),
+                  maxScore: Number(body.maxScore ?? 0),
+                  warnings: Array.isArray(body.warnings) ? body.warnings.map(String) : [],
+                });
+              } catch (err) {
+                setImportFile(null);
+                setNotice(err instanceof Error ? err.message : "파일을 읽지 못했습니다.");
+              } finally {
+                setImportBusy(false);
+              }
+            }}
+          />
+          <select value={examSchool} onChange={(e) => setExamSchool(e.target.value)} aria-label="자동 등록 대상 학교">
+            <option>대명여고</option><option>금정여고</option><option>용인고</option><option value="">전체 학교</option>
+          </select>
+        </div>
+        {importPreview && (
+          <p className="meta" style={{ margin: "12px 0 0" }}>
+            {importPreview.title} · 전체 {importPreview.questionCount}문항
+            (객관식 {importPreview.objectiveCount} · 서답형 {importPreview.writtenCount}) · {importPreview.maxScore}점 만점
+            {importPreview.warnings.length > 0 && ` · 확인: ${importPreview.warnings.join(" ")}`}
+          </p>
+        )}
+        <label className="inline-label" style={{ marginTop: 12 }}>
+          <input type="checkbox" checked={importOpen} onChange={(e) => setImportOpen(e.target.checked)} />
+          등록하자마자 학생에게 열기
+        </label>
+        <div>
+          <button
+            type="button"
+            className="primary-btn"
+            style={{ marginTop: 14 }}
+            disabled={!live || !importFile || !importPreview || importBusy}
+            onClick={async () => {
+              if (!importFile) return;
+              setImportBusy(true);
+              try {
+                const body = await fetchJson("/api/teacher/exams/import", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    markdown: importFile.markdown,
+                    fileName: importFile.name,
+                    school: examSchool,
+                    deadlineAt: deadline || null,
+                    isOpen: importOpen,
+                  }),
+                });
+                setNotice(
+                  body.duplicate
+                    ? "이미 등록된 파일이라 중복 등록하지 않았어요."
+                    : `자동 등록했어요 (${body.questionCount}문항, ${importOpen ? "열린 회차" : "닫힌 회차"}).` +
+                        (body.rubricSaved === false ? " 채점 기준 저장은 schema_v7.sql 실행 후부터 됩니다." : ""),
+                );
+                setImportFile(null);
+                setImportPreview(null);
+                await onChanged();
+              } catch (err) {
+                setNotice(err instanceof Error ? err.message : "자동 등록하지 못했습니다.");
+              } finally {
+                setImportBusy(false);
+              }
+            }}
+          >
+            {importBusy ? "읽는 중…" : "파일로 회차 등록"}
+          </button>
+        </div>
+      </section>
 
       <section className="card form-card">
         <h3>회차 등록 (정답표)</h3>
@@ -1486,7 +1598,7 @@ function ExamsView({
             <input value={qtypes} onChange={(e) => setQtypes(e.target.value)} placeholder="유형 목록 쉼표 구분 (예: 빈칸,어법,삽입…)" />
             <label className="inline-label">
               서답형 개수
-              <input type="number" min={0} max={20} value={writtenCount} onChange={(e) => setWrittenCount(Number(e.target.value))} style={{ width: 80 }} />
+              <input type="number" min={0} max={500} value={writtenCount} onChange={(e) => setWrittenCount(Number(e.target.value))} style={{ width: 80 }} />
             </label>
             <label className="inline-label">
               마감일 = 다음 수업일 (선택)
@@ -1514,7 +1626,7 @@ function ExamsView({
               value={writtenAnswers}
               onChange={(e) => setWrittenAnswers(e.target.value)}
               placeholder="서답형 모범답안을 한 줄에 하나씩 입력하세요"
-              rows={writtenCount}
+              rows={Math.min(12, Math.max(3, writtenCount))}
             />
           )}
           <p className="meta" style={{ margin: "12px 0 0" }}>
@@ -1614,9 +1726,43 @@ function ExamsView({
               {sub.pendingAnswers.map((a) => (
                 <div key={a.id} className="pending-row">
                   <span>
-                    서답{a.label.replace("서답", "")} · 학생 답 “{a.answer || "(무답)"}” · 모범답안 “{a.correctAnswer || "(없음)"}” ({a.points}점)
+                    {a.label} · {a.qtype} · 학생 답 “{a.answer || "(무답)"}” · 모범답안 “{a.correctAnswer || "(없음)"}” ({a.points}점)
+                    {a.rubric && <span className="meta" style={{ display: "block", marginTop: 4 }}>채점 기준: {a.rubric}</span>}
                   </span>
-                  <span style={{ display: "flex", gap: 8 }}>
+                  <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <input
+                      type="number"
+                      min={0}
+                      max={a.points}
+                      step={0.5}
+                      aria-label={`${a.label} 부분점수`}
+                      placeholder={`0~${a.points}`}
+                      value={reviewScores[a.id] ?? ""}
+                      onChange={(e) => setReviewScores((prev) => ({ ...prev, [a.id]: e.target.value }))}
+                      style={{ width: 84, border: "1px solid var(--line)", borderRadius: 10, padding: "9px 10px" }}
+                    />
+                    <button
+                      className="ghost-btn"
+                      onClick={async () => {
+                        const score = Number(reviewScores[a.id]);
+                        if (reviewScores[a.id] === undefined || reviewScores[a.id] === "" || !Number.isFinite(score)) {
+                          setNotice("부분점수를 먼저 입력하세요.");
+                          return;
+                        }
+                        try {
+                          await fetchJson("/api/teacher/review", {
+                            method: "POST",
+                            body: JSON.stringify({ submissionId: sub.id, decisions: { [a.id]: score } }),
+                          });
+                          setNotice("부분점수를 반영했어요.");
+                          await onChanged();
+                        } catch (err) {
+                          setNotice(err instanceof Error ? err.message : "반영하지 못했습니다.");
+                        }
+                      }}
+                    >
+                      부분점수 저장
+                    </button>
                     {[true, false].map((correct) => (
                       <button
                         key={String(correct)}
@@ -1634,7 +1780,7 @@ function ExamsView({
                           }
                         }}
                       >
-                        {correct ? "정답 인정" : "불인정"}
+                        {correct ? "만점" : "0점"}
                       </button>
                     ))}
                   </span>

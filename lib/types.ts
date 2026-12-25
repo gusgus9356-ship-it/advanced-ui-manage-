@@ -43,6 +43,9 @@ export interface PendingAnswer {
   answer: string;
   correctAnswer: string;
   points: number;
+  qtype: string;
+  rubric: string;
+  earned: number;
 }
 
 export interface SubmissionSummary {
