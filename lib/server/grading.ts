@@ -48,6 +48,26 @@ export function parseAnswerString(text: string): number[] {
   return answers;
 }
 
+/** 객관식 답을 중복 제거·정렬된 숫자 문자열로 정규화한다. 예: '⑤, ②' → '25' */
+export function normalizeObjectiveAnswer(value: string): string {
+  const selected = new Set<number>();
+  for (const ch of String(value ?? "")) {
+    if ("12345".includes(ch)) selected.add(Number(ch));
+    else if (CIRCLED.includes(ch)) selected.add(CIRCLED.indexOf(ch) + 1);
+  }
+  return [...selected].sort((a, b) => a - b).join("");
+}
+
+export function objectiveAnswerCount(value: string): number {
+  return normalizeObjectiveAnswer(value).length;
+}
+
+/** 복수 선택을 '25번'이 아닌 '2, 5번'으로 표시한다. */
+export function formatObjectiveAnswer(value: string): string {
+  const normalized = normalizeObjectiveAnswer(value);
+  return normalized ? `${normalized.split("").join(", ")}번` : "";
+}
+
 export function normalizeTextAnswer(text: string): string {
   return (text ?? "").toLowerCase().replace(/[\s.,!?;:'"()[\]{}<>~\-_/\\|]+/g, "");
 }
@@ -81,11 +101,13 @@ export function gradeSubmission(
   for (const q of questions) {
     const points = Number(q.points) || 0;
     maxScore += points;
-    const given = String(answers[q.id] ?? "").trim();
+    const rawGiven = String(answers[q.id] ?? "").trim();
+    const given = q.kind === "객관식" ? normalizeObjectiveAnswer(rawGiven) : rawGiven;
     let correct: boolean;
     let review: boolean;
     if (q.kind === "객관식") {
-      correct = given !== "" && given === String(q.answer).trim();
+      // 복수 정답도 부분점수 없이 선택 집합이 정확히 같을 때만 정답이다.
+      correct = given !== "" && given === normalizeObjectiveAnswer(String(q.answer ?? ""));
       review = false;
     } else {
       correct = Boolean(given) && normalizeTextAnswer(given) === normalizeTextAnswer(q.answer ?? "");

@@ -3,6 +3,11 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseVerifiedMarkdown } from "../.test-build/verified.js";
+import {
+  formatObjectiveAnswer,
+  gradeSubmission,
+  normalizeObjectiveAnswer,
+} from "../.test-build/grading.js";
 
 function syntheticExam(objectiveCount, writtenCount) {
   const objectiveHeads = Array.from({ length: objectiveCount }, (_, i) => `${i + 1} (3)`);
@@ -102,5 +107,96 @@ assert.equal(round2.objectiveCount, 21);
 assert.equal(round2.writtenCount, 11);
 assert.equal(round2.maxScore, 100);
 assert.deepEqual(round2.warnings, []);
+
+// 복수 정답: 세로형 표의 표기 방식이 달라도 중복 제거·정렬해 보존한다.
+const multiVertical = parseVerifiedMarkdown(`# 복수 정답 세로형
+
+## 문제
+
+1. 첫째 문제
+2. 둘째 문제
+3. 셋째 문제
+
+## 정답 및 해설
+
+| 번호 | 정답 | 유형 | 배점 | 출처 |
+|---|---|---|---|---|
+| 1 | ③ | 빈칸 | 3.6 | 테스트 |
+| 2 | ⑤, ② | 어휘 | 3.8 | 테스트 |
+| 3 | 4,4 | 어법 | 3.4 | 테스트 |
+
+### 2번 정답 ②, ⑤
+해설
+`);
+assert.deepEqual(
+  multiVertical.questions.map((q) => [q.label, q.answer, q.answerCount]),
+  [["1", "3", 1], ["2", "25", 2], ["3", "4", 1]],
+);
+assert.equal(multiVertical.maxScore, 10.8);
+
+// 복수 정답: 가로형 정답표
+const multiHorizontal = parseVerifiedMarkdown(`# 복수 정답 가로형
+
+## 문제
+
+1. 첫째 문제
+2. 둘째 문제
+
+## 정답 및 해설
+
+| 번호 (배점) | 1 (3) | 2 (4) |
+|---|---|---|
+| 정답 | 2,5 | ⑤② |
+`);
+assert.deepEqual(
+  multiHorizontal.questions.map((q) => [q.answer, q.answerCount]),
+  [["25", 2], ["25", 2]],
+);
+
+// 복수 정답: 대괄호 해설 헤더와 ### 해설 헤더
+const multiExplanationHeaders = parseVerifiedMarkdown(`# 복수 정답 해설 헤더
+
+## 문제
+
+1. 첫째 문제
+2. 둘째 문제
+
+## 정답 및 해설
+
+1. [테스트 · 어휘 · 3점] ⑤, ② | 해설
+### 2번 정답 ②⑤
+해설
+`);
+assert.deepEqual(
+  multiExplanationHeaders.questions.map((q) => [q.answer, q.answerCount, q.points]),
+  [["25", 2, 3], ["25", 2, 3]],
+);
+
+assert.equal(normalizeObjectiveAnswer("⑤, ②, ⑤"), "25");
+assert.equal(formatObjectiveAnswer("52"), "2, 5번");
+
+const gradedMulti = gradeSubmission(
+  [
+    { id: 1, label: "1", kind: "객관식", answer: "3", qtype: "빈칸", points: 3.6 },
+    { id: 2, label: "2", kind: "객관식", answer: "25", qtype: "어휘", points: 3.8 },
+    { id: 3, label: "3", kind: "객관식", answer: "4", qtype: "어법", points: 3.4 },
+  ],
+  { 1: "3", 2: "52", 3: "4" },
+);
+assert.equal(gradedMulti.score, 10.8);
+assert.deepEqual(gradedMulti.details.map((d) => [d.answer, d.is_correct]), [
+  ["3", true],
+  ["25", true],
+  ["4", true],
+]);
+
+for (const partialOrExcess of ["2", "5", "235", ""]) {
+  const graded = gradeSubmission(
+    [{ id: 2, label: "2", kind: "객관식", answer: "25", qtype: "어휘", points: 3.8 }],
+    { 2: partialOrExcess },
+  );
+  assert.equal(graded.score, 0, `부분/초과 선택 ${partialOrExcess}은 오답이어야 한다`);
+  assert.equal(graded.details[0].is_correct, false);
+}
 
 console.log("verified parser tests passed");

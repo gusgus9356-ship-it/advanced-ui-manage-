@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { studentSessionId } from "@/lib/server/auth";
-import { normalizeTextAnswer } from "@/lib/server/grading";
+import { normalizeTextAnswer, objectiveAnswerCount } from "@/lib/server/grading";
 import { jsonError } from "@/lib/server/http";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 
@@ -109,6 +109,8 @@ export async function GET() {
           kind: String(q.kind),
           qtype: String(q.qtype || "기타"),
           points: Number(q.points),
+          // 정답 값은 내려보내지 않고, 복수 선택 문항에서 골라야 하는 개수만 알린다.
+          answerCount: String(q.kind) === "객관식" ? objectiveAnswerCount(String(q.answer ?? "")) : 0,
         })),
         submission: sub
           ? {

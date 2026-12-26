@@ -24,6 +24,30 @@ interface ImportPreview {
   writtenCount: number;
   maxScore: number;
   warnings: string[];
+  multiAnswerQuestions: { label: string; answerCount: number }[];
+}
+
+function objectiveSelections(value: string | undefined): number[] {
+  const selected = new Set<number>();
+  for (const ch of String(value ?? "")) {
+    if ("12345".includes(ch)) selected.add(Number(ch));
+    else if ("①②③④⑤".includes(ch)) selected.add("①②③④⑤".indexOf(ch) + 1);
+  }
+  return [...selected].sort((a, b) => a - b);
+}
+
+function formatObjectiveSelections(value: string | undefined): string {
+  const selected = objectiveSelections(value);
+  return selected.length ? `${selected.join(", ")}번` : "";
+}
+
+function isQuestionComplete(
+  question: StudentExam["questions"][number],
+  answers: Record<number, string>,
+): boolean {
+  if (question.kind === "서답형") return String(answers[question.id] ?? "").trim() !== "";
+  const required = Math.max(1, question.answerCount || 1);
+  return objectiveSelections(answers[question.id]).length === required;
 }
 
 const nav: { key: View; label: string; icon: string }[] = [
@@ -1466,6 +1490,14 @@ function ExamsView({
                   writtenCount: Number(body.writtenCount ?? 0),
                   maxScore: Number(body.maxScore ?? 0),
                   warnings: Array.isArray(body.warnings) ? body.warnings.map(String) : [],
+                  multiAnswerQuestions: Array.isArray(body.questions)
+                    ? body.questions
+                        .filter((q: { answerCount?: unknown }) => Number(q.answerCount ?? 1) > 1)
+                        .map((q: { label?: unknown; answerCount?: unknown }) => ({
+                          label: String(q.label ?? ""),
+                          answerCount: Number(q.answerCount ?? 1),
+                        }))
+                    : [],
                 });
               } catch (err) {
                 setImportFile(null);
@@ -1483,6 +1515,10 @@ function ExamsView({
           <p className="meta" style={{ margin: "12px 0 0" }}>
             {importPreview.title} · 전체 {importPreview.questionCount}문항
             (객관식 {importPreview.objectiveCount} · 서답형 {importPreview.writtenCount}) · {importPreview.maxScore}점 만점
+            {importPreview.multiAnswerQuestions.length > 0 &&
+              ` · 복수 정답 ${importPreview.multiAnswerQuestions
+                .map((q) => `${q.label}번(${q.answerCount}개 선택)`)
+                .join(", ")}`}
             {importPreview.warnings.length > 0 && ` · 확인: ${importPreview.warnings.join(" ")}`}
           </p>
         )}
@@ -1533,7 +1569,7 @@ function ExamsView({
 
       <section className="card form-card">
         <h3>회차 등록 (정답표)</h3>
-        <p className="meta">종이 시험지를 나눠주고 학생은 로그인해서 답만 입력해요. 정답은 24135…처럼 이어서 입력하세요.</p>
+        <p className="meta">종이 시험지를 나눠주고 학생은 로그인해서 답만 입력해요. 정답은 24135…처럼 이어서 입력하세요. 이 빠른 입력은 문항마다 정답 1개만 지원해요. 복수 정답 문항은 verified 파일로 등록하세요.</p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
           <button
             type="button"
@@ -1594,7 +1630,7 @@ function ExamsView({
             <select value={examSchool} onChange={(e) => setExamSchool(e.target.value)}>
               <option>대명여고</option><option>금정여고</option><option>용인고</option><option value="">전체 학교</option>
             </select>
-            <input value={answerString} onChange={(e) => setAnswerString(e.target.value)} placeholder="객관식 정답 빠른 입력 (예: 24135…)" />
+            <input value={answerString} onChange={(e) => setAnswerString(e.target.value)} placeholder="객관식 정답 빠른 입력 · 문항당 1개 (예: 24135…)" />
             <input value={qtypes} onChange={(e) => setQtypes(e.target.value)} placeholder="유형 목록 쉼표 구분 (예: 빈칸,어법,삽입…)" />
             <label className="inline-label">
               서답형 개수
@@ -1901,6 +1937,7 @@ function StudentMode({
   const [pwError, setPwError] = useState("");
   const [pwNotice, setPwNotice] = useState("");
   const [draftNotice, setDraftNotice] = useState("");
+  const [selectionNotice, setSelectionNotice] = useState("");
   const [stats, setStats] = useState<StudentStats | null>(null);
   const [result, setResult] = useState<null | {
     score: number;
@@ -1925,6 +1962,7 @@ function StudentMode({
         kind: "객관식",
         qtype: "기타",
         points: 3,
+        answerCount: 1,
       })),
     }),
     [],
@@ -1980,19 +2018,21 @@ function StudentMode({
     setConfirming(false);
     setResult(null);
     setError("");
+    setSelectionNotice("");
   };
 
   const answeredCount = exam
-    ? exam.questions.filter((q) => String(answers[q.id] ?? "").trim() !== "").length
+    ? exam.questions.filter((q) => isQuestionComplete(q, answers)).length
     : 0;
   const unanswered = exam ? exam.questions.length - answeredCount : 0;
 
   // 입력 중 자동 임시저장 (제출 전, 수정 가능한 회차만)
   useEffect(() => {
     if (!exam || !student || readOnly || result) return;
-    if (answeredCount === 0) return;
+    // 복수 정답을 일부만 고른 상태도 임시저장해야 새로고침 후 이어서 고를 수 있다.
+    if (!Object.values(answers).some((value) => String(value).trim() !== "")) return;
     saveDraft(student.id, exam.id, answers);
-  }, [answers, exam, student, readOnly, result, answeredCount]);
+  }, [answers, exam, student, readOnly, result]);
 
   const changePassword = async () => {
     setPwError("");
@@ -2016,6 +2056,23 @@ function StudentMode({
 
   const submit = async () => {
     if (!exam) return;
+    const incompleteMultiIndex = exam.questions.findIndex((q) => {
+      if (q.kind === "서답형" || (q.answerCount || 1) <= 1) return false;
+      const selectedCount = objectiveSelections(answers[q.id]).length;
+      return selectedCount > 0 && selectedCount !== q.answerCount;
+    });
+    if (incompleteMultiIndex !== -1) {
+      const q = exam.questions[incompleteMultiIndex];
+      const selectedCount = objectiveSelections(answers[q.id]).length;
+      setCurrent(incompleteMultiIndex);
+      setConfirming(false);
+      setSelectionNotice(
+        selectedCount < q.answerCount
+          ? `${q.label}번은 정답 ${q.answerCount}개를 모두 골라야 해요. 현재 ${selectedCount}개만 골랐어요.`
+          : `${q.label}번은 정답 ${q.answerCount}개만 골라야 해요. 현재 ${selectedCount}개를 골랐어요.`,
+      );
+      return;
+    }
     if (unanswered > 0 && !confirming) {
       setConfirming(true);
       return;
@@ -2025,6 +2082,9 @@ function StudentMode({
       if (!live) {
         const details = exam.questions.map((q, i) => ({
           label: q.label,
+          kind: q.kind,
+          qtype: q.qtype,
+          myAnswer: answers[q.id] ?? "",
           isCorrect: Number(answers[q.id]) === answerKey[i],
           needsReview: false,
         }));
@@ -2141,7 +2201,7 @@ function StudentMode({
                     <div>
                       <b>{d.label}번{d.qtype ? ` · ${d.qtype}` : ""}{d.kind === "서답형" ? " · 서술형" : ""}</b>
                       <div className="meta">
-                        내 답: {d.myAnswer ? (d.kind === "객관식" ? `${d.myAnswer}번` : d.myAnswer) : "(무답)"}
+                        내 답: {d.myAnswer ? (d.kind === "객관식" ? formatObjectiveSelections(d.myAnswer) : d.myAnswer) : "(무답)"}
                         {d.needsReview ? " · 선생님 확인 대기" : ""}
                       </div>
                     </div>
@@ -2192,7 +2252,7 @@ function StudentMode({
                     <div>
                       <b>{d.label}번 · {d.qtype}{d.kind === "서답형" ? " · 서술형" : ""}</b>
                       <div className="meta">
-                        내 답: {d.myAnswer ? (d.kind === "객관식" ? `${d.myAnswer}번` : d.myAnswer) : "(무답)"}
+                        내 답: {d.myAnswer ? (d.kind === "객관식" ? formatObjectiveSelections(d.myAnswer) : d.myAnswer) : "(무답)"}
                         {d.needsReview ? " · 선생님 확인 대기" : ""}
                       </div>
                     </div>
@@ -2208,20 +2268,35 @@ function StudentMode({
               <div className="progress-fill" style={{ width: `${exam.questions.length ? (answeredCount / exam.questions.length) * 100 : 0}%` }} />
             </div>
             <div className="q-grid">
-              {exam.questions.map((q, i) => (
-                <button
-                  key={q.id}
-                  className={`q-chip ${q.kind === "서답형" ? "written" : ""} ${String(answers[q.id] ?? "").trim() !== "" ? "answered" : ""} ${current === i ? "current" : ""}`}
-                  aria-label={`${q.label}번 ${q.kind === "서답형" ? "서술형" : "객관식"}${String(answers[q.id] ?? "").trim() !== "" ? ", 답함" : ", 미응답"}`}
-                  onClick={() => setCurrent(i)}
-                >
-                  {q.label}
-                  {q.kind === "서답형" && <span className="q-kind">서술</span>}
-                </button>
-              ))}
+              {exam.questions.map((q, i) => {
+                const complete = isQuestionComplete(q, answers);
+                const selectedCount = q.kind === "객관식" ? objectiveSelections(answers[q.id]).length : 0;
+                const multi = q.kind === "객관식" && (q.answerCount || 1) > 1;
+                return (
+                  <button
+                    key={q.id}
+                    className={`q-chip ${q.kind === "서답형" ? "written" : ""} ${complete ? "answered" : ""} ${current === i ? "current" : ""}`}
+                    aria-label={`${q.label}번 ${q.kind === "서답형" ? "서술형" : multi ? `복수 정답 ${q.answerCount}개 선택` : "객관식"}${complete ? ", 답함" : selectedCount > 0 ? `, ${selectedCount}개 선택 중` : ", 미응답"}`}
+                    onClick={() => {
+                      setCurrent(i);
+                      setSelectionNotice("");
+                    }}
+                  >
+                    {q.label}
+                    {q.kind === "서답형" && <span className="q-kind">서술</span>}
+                    {multi && <span className="q-kind">{q.answerCount}개</span>}
+                  </button>
+                );
+              })}
             </div>
-            {exam.questions.some((q) => q.kind === "서답형") && (
-              <p className="q-legend">「서술」 표시 문항은 직접 써서 답해요. 제출 후 선생님 확인을 거쳐 점수가 반영돼요.</p>
+            {(exam.questions.some((q) => q.kind === "서답형") ||
+              exam.questions.some((q) => q.kind === "객관식" && (q.answerCount || 1) > 1)) && (
+              <p className="q-legend">
+                {exam.questions.some((q) => q.kind === "서답형") &&
+                  "「서술」 표시 문항은 직접 써서 답해요. 제출 후 선생님 확인을 거쳐 점수가 반영돼요. "}
+                {exam.questions.some((q) => q.kind === "객관식" && (q.answerCount || 1) > 1) &&
+                  "「2개」처럼 표시된 문항은 정답을 표시된 개수만큼 모두 골라야 해요."}
+              </p>
             )}
             {exam.questions[current] && (
               <div className="q-card">
@@ -2229,14 +2304,23 @@ function StudentMode({
                   <h2>
                     {exam.questions[current].label}번{" "}
                     <span className={`kind-badge ${exam.questions[current].kind === "서답형" ? "written" : ""}`}>
-                      {exam.questions[current].kind === "서답형" ? "서술형" : "객관식"}
+                      {exam.questions[current].kind === "서답형"
+                        ? "서술형"
+                        : (exam.questions[current].answerCount || 1) > 1
+                          ? `복수 정답 · ${exam.questions[current].answerCount}개 선택`
+                          : "객관식"}
                     </span>
                   </h2>
                   <p>
-                    {exam.questions[current].kind === "서답형" ? "답을 직접 써 주세요" : "정답을 선택해 주세요"}
+                    {exam.questions[current].kind === "서답형"
+                      ? "답을 직접 써 주세요"
+                      : (exam.questions[current].answerCount || 1) > 1
+                        ? `정답 ${exam.questions[current].answerCount}개를 모두 선택해 주세요 · 현재 ${objectiveSelections(answers[exam.questions[current].id]).length}개 선택`
+                        : "정답을 선택해 주세요"}
                     {" · "}{exam.questions[current].points}점
                   </p>
                 </div>
+                {selectionNotice && <div className="warn">{selectionNotice}</div>}
                 {exam.questions[current].kind === "서답형" && (
                   <textarea
                     className="written-input"
@@ -2247,6 +2331,7 @@ function StudentMode({
                       const qid = exam.questions[current].id;
                       setAnswers((prev) => ({ ...prev, [qid]: e.target.value }));
                       setConfirming(false);
+                      setSelectionNotice("");
                     }}
                     placeholder="여기에 답을 써 주세요. 철자와 띄어쓰기를 확인하세요."
                   />
@@ -2257,20 +2342,41 @@ function StudentMode({
                 {exam.questions[current].kind !== "서답형" &&
                   [1, 2, 3, 4, 5].map((n) => {
                     const q = exam.questions[current];
+                    const required = Math.max(1, q.answerCount || 1);
+                    const selected = objectiveSelections(answers[q.id]);
+                    const isSelected = selected.includes(n);
                     return (
                       <button
                         key={n}
                         disabled={readOnly}
-                        className={`option ${answers[q.id] === String(n) ? "selected" : ""}`}
+                        aria-pressed={isSelected}
+                        aria-label={`${n}번 선택지${required > 1 ? `, 정답 ${required}개 중 ${selected.length}개 선택됨` : ""}`}
+                        className={`option ${isSelected ? "selected" : ""}`}
                         onClick={() => {
-                          const nextAnswers = { ...answers, [q.id]: String(n) };
+                          let nextSelected: number[];
+                          if (required === 1) {
+                            nextSelected = [n];
+                          } else if (isSelected) {
+                            nextSelected = selected.filter((value) => value !== n);
+                          } else if (selected.length >= required) {
+                            setSelectionNotice(
+                              `이미 ${required}개를 골랐어요. 바꾸려면 먼저 고른 답 하나를 눌러 해제하세요.`,
+                            );
+                            return;
+                          } else {
+                            nextSelected = [...selected, n].sort((a, b) => a - b);
+                          }
+                          const nextAnswers = { ...answers, [q.id]: nextSelected.join("") };
                           setAnswers(nextAnswers);
                           setConfirming(false);
-                          const next = exam.questions.findIndex(
-                            (qq, i) => i > current && String(nextAnswers[qq.id] ?? "").trim() === "",
-                          );
-                          if (next !== -1) setCurrent(next);
-                          else if (current < exam.questions.length - 1) setCurrent(current + 1);
+                          setSelectionNotice("");
+                          if (nextSelected.length === required) {
+                            const next = exam.questions.findIndex(
+                              (qq, i) => i > current && !isQuestionComplete(qq, nextAnswers),
+                            );
+                            if (next !== -1) setCurrent(next);
+                            else if (current < exam.questions.length - 1) setCurrent(current + 1);
+                          }
                         }}
                       >
                         <span>{"①②③④⑤"[n - 1]}</span>
@@ -2288,7 +2394,7 @@ function StudentMode({
                   <button
                     className="warn-jump"
                     onClick={() => {
-                      const first = exam.questions.findIndex((q) => String(answers[q.id] ?? "").trim() === "");
+                      const first = exam.questions.findIndex((q) => !isQuestionComplete(q, answers));
                       if (first !== -1) setCurrent(first);
                     }}
                   >

@@ -59,6 +59,7 @@ export async function POST(request: Request) {
       kind: q.kind,
       qtype: q.qtype,
       points: q.points,
+      answerCount: q.answerCount,
     })),
   };
   if (dryRun) return NextResponse.json({ ok: true, dryRun: true, ...summary });

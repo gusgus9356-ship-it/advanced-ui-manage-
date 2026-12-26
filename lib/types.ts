@@ -79,6 +79,8 @@ export interface StudentExamQuestion {
   kind: string;
   qtype: string;
   points: number;
+  /** 객관식에서 골라야 하는 개수만 전달한다. 정답 값은 포함하지 않는다. */
+  answerCount: number;
 }
 
 /** 학부모 화면용 자녀 요약. 로그인 아이디·비밀번호/코드 발급 상태는 제외한다. */

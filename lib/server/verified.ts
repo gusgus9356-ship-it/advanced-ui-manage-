@@ -1,4 +1,4 @@
-import { CIRCLED, normalizeQtype } from "./grading";
+import { normalizeObjectiveAnswer, normalizeQtype } from "./grading";
 
 /**
  * english-exam-bot verified markdown 파서.
@@ -14,6 +14,8 @@ export interface ParsedVerifiedQuestion {
   label: string;
   kind: "객관식" | "서답형";
   answer: string;
+  /** 객관식에서 골라야 하는 정답 개수. 서답형은 0이다. */
+  answerCount: number;
   qtype: string;
   points: number;
   source: string;
@@ -58,12 +60,9 @@ function parsePoints(value: string | undefined): number | null {
   return Number.isFinite(points) && points > 0 ? points : null;
 }
 
-function answerNumber(value: string): string {
-  for (const ch of value) {
-    if (CIRCLED.includes(ch)) return String(CIRCLED.indexOf(ch) + 1);
-    if ("12345".includes(ch)) return ch;
-  }
-  return "";
+function answerNumbers(value: string): string {
+  // '②, ⑤', '2,5', '②⑤'를 모두 중복 제거·정렬된 '25'로 보존한다.
+  return normalizeObjectiveAnswer(value);
 }
 
 function labelFromHead(head: string): { label: string; kind: "객관식" | "서답형"; points: number | null } | null {
@@ -147,7 +146,10 @@ export function parseVerifiedMarkdown(markdown: string, fallbackTitle = ""): Par
   const answerSection = md.includes("## 정답 및 해설") ? md.split("## 정답 및 해설", 2)[1] : md;
   const questions = new Map<string, MutableQuestion>();
   const warnings: string[] = [];
-  let order = 0;
+  const labelOrder = (label: string, kind: "객관식" | "서답형"): number => {
+    const number = Number(label.match(/\d+/)?.[0] ?? 0);
+    return kind === "객관식" ? number : 10000 + number;
+  };
 
   const ensure = (label: string, kind: "객관식" | "서답형"): MutableQuestion => {
     const existing = questions.get(label);
@@ -162,7 +164,8 @@ export function parseVerifiedMarkdown(markdown: string, fallbackTitle = ""): Par
       difficulty: "평범",
       body: "",
       rubric: "",
-      order: order++,
+      // 해설 헤더를 정답표보다 먼저 읽어도 실제 문항 번호 순서를 유지한다.
+      order: labelOrder(label, kind),
     };
     questions.set(label, created);
     return created;
@@ -190,20 +193,30 @@ export function parseVerifiedMarkdown(markdown: string, fallbackTitle = ""): Par
         if (!parsedHead) return;
         const entry = ensure(parsedHead.label, parsedHead.kind);
         if (parsedHead.points !== null) entry.points = parsedHead.points;
-        if (parsedHead.kind === "객관식") entry.answer = answerNumber(cells[index + 1] ?? "");
+        if (parsedHead.kind === "객관식") entry.answer = answerNumbers(cells[index + 1] ?? "");
       });
     }
   }
 
   // 2) 객관식 해설 헤더: 1. [출처 · 유형 · 2.8점] ④ | ...
-  for (const match of answerSection.matchAll(/^(\d+)\.\s*\[([^\]]+)\]\s*([①②③④⑤1-5])?\s*\|/gm)) {
+  for (const match of answerSection.matchAll(
+    /^(\d+)\.\s*\[([^\]]+)\]\s*([①②③④⑤1-5](?:\s*[,·/]?\s*[①②③④⑤1-5])*)?\s*\|/gm,
+  )) {
     const entry = ensure(match[1], "객관식");
     const parts = match[2].split("·").map((part) => part.trim()).filter(Boolean);
     if (parts.length >= 2) entry.qtype = normalizeQtype(parts[parts.length - 2]);
     if (parts.length >= 1) entry.source = parts[0];
     const points = parsePoints(parts[parts.length - 1]);
     if (points !== null) entry.points = points;
-    if (!entry.answer && match[3]) entry.answer = answerNumber(match[3]);
+    if (!entry.answer && match[3]) entry.answer = answerNumbers(match[3]);
+  }
+
+  // 2-1) '### 2번 정답 ②, ⑤' 형식의 해설 헤더도 복수 정답을 보존한다.
+  for (const match of answerSection.matchAll(
+    /^#{2,4}\s*(\d+)\s*번\s*정답\s*[:：]?\s*([①②③④⑤1-5](?:\s*[,·/]?\s*[①②③④⑤1-5])*)/gm,
+  )) {
+    const entry = ensure(match[1], "객관식");
+    if (!entry.answer) entry.answer = answerNumbers(match[2]);
   }
 
   // 3) 서답형 해설 헤더와 바로 다음 채점 기준.
@@ -286,7 +299,7 @@ export function parseVerifiedMarkdown(markdown: string, fallbackTitle = ""): Par
     if (sourceCell) entry.source = sourceCell;
     const points = parsePoints(columns.points === undefined ? undefined : cells[columns.points]);
     if (points !== null) entry.points = points;
-    if (parsedHead.kind === "객관식" && answerCell) entry.answer = answerNumber(answerCell);
+    if (parsedHead.kind === "객관식" && answerCell) entry.answer = answerNumbers(answerCell);
     const difficultyCell =
       columns.difficulty === undefined ? "" : (cells[columns.difficulty] ?? "");
     if (difficultyCell) entry.difficulty = difficultyCell;
@@ -348,6 +361,7 @@ export function parseVerifiedMarkdown(markdown: string, fallbackTitle = ""): Par
       label: entry.label,
       kind: entry.kind,
       answer: entry.answer,
+      answerCount: entry.kind === "객관식" ? entry.answer.length : 0,
       qtype: entry.qtype || (entry.kind === "서답형" ? "서답형" : "기타"),
       points: Math.round(points * 100) / 100,
       source: entry.source,
