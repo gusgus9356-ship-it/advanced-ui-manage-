@@ -225,23 +225,71 @@ export function parseVerifiedMarkdown(markdown: string, fallbackTitle = ""): Par
     if (rubric) entry.rubric = rubric;
   });
 
-  // 4) 요약표: | 번호 | 유형 | 출처 | 배점 | 정답 | 난이도 | 근거 |
+  // 4) 세로형 정답표/요약표. 열 순서는 헤더 이름으로 찾는다.
+  // 예: | 번호 | 유형 | 출처 | 배점 | 정답 | 난이도 | 근거 |
+  // 예: | 번호 | 정답 | 유형 | 배점 | 출처 |
+  let summaryColumns: Record<string, number> | null = null;
+  const columnAliases: Record<string, string[]> = {
+    number: ["번호", "문항", "문항번호"],
+    answer: ["정답"],
+    qtype: ["유형", "문항유형"],
+    source: ["출처"],
+    points: ["배점", "점수"],
+    difficulty: ["난이도"],
+  };
   for (const rawLine of answerSection.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line.startsWith("|")) continue;
     const cells = splitTableRow(line);
-    if (cells.length < 5 || isSeparatorRow(cells) || cells[0].includes("번호")) continue;
-    const parsedHead = labelFromHead(cells[0]);
+    if (isSeparatorRow(cells)) continue;
+
+    const normalizedHeaders = cells.map((cell) => cell.replace(/[\s()]/g, ""));
+    const isSummaryHeader =
+      normalizedHeaders.some((cell) => columnAliases.number.includes(cell)) &&
+      normalizedHeaders.some((cell) => columnAliases.answer.includes(cell)) &&
+      normalizedHeaders.some(
+        (cell) => columnAliases.qtype.includes(cell) || columnAliases.points.includes(cell),
+      );
+    if (isSummaryHeader) {
+      summaryColumns = {};
+      for (const [field, aliases] of Object.entries(columnAliases)) {
+        const index = normalizedHeaders.findIndex((cell) => aliases.includes(cell));
+        if (index >= 0) summaryColumns[field] = index;
+      }
+      continue;
+    }
+    if (cells[0]?.includes("번호")) continue;
+
+    const columns = summaryColumns ?? {
+      number: 0,
+      qtype: 1,
+      source: 2,
+      points: 3,
+      answer: 4,
+      difficulty: 5,
+    };
+    const numberCell = cells[columns.number ?? 0] ?? "";
+    const parsedHead = labelFromHead(numberCell);
     if (!parsedHead) continue;
-    // 정답표의 가로형 행은 유형 칸이 숫자/원문자라 요약표로 오인하지 않는다.
-    if (!/[가-힣A-Za-z]/.test(cells[1] ?? "")) continue;
+
+    const qtypeCell = columns.qtype === undefined ? "" : (cells[columns.qtype] ?? "");
+    const answerCell = columns.answer === undefined ? "" : (cells[columns.answer] ?? "");
+    // 정답표의 가로형 행은 유형/정답 칸이 숫자/원문자라 세로형 표로 오인하지 않는다.
+    if (!qtypeCell && !answerCell) continue;
+    if (qtypeCell && !/[가-힣A-Za-z]/.test(qtypeCell)) continue;
+
     const entry = ensure(parsedHead.label, parsedHead.kind);
-    entry.qtype = parsedHead.kind === "서답형" ? cells[1] : normalizeQtype(cells[1]);
-    if (cells[2]) entry.source = cells[2];
-    const points = parsePoints(cells[3]);
+    if (qtypeCell) {
+      entry.qtype = parsedHead.kind === "서답형" ? qtypeCell : normalizeQtype(qtypeCell);
+    }
+    const sourceCell = columns.source === undefined ? "" : (cells[columns.source] ?? "");
+    if (sourceCell) entry.source = sourceCell;
+    const points = parsePoints(columns.points === undefined ? undefined : cells[columns.points]);
     if (points !== null) entry.points = points;
-    if (parsedHead.kind === "객관식" && !entry.answer) entry.answer = answerNumber(cells[4] ?? "");
-    if (cells[5]) entry.difficulty = cells[5];
+    if (parsedHead.kind === "객관식" && answerCell) entry.answer = answerNumber(answerCell);
+    const difficultyCell =
+      columns.difficulty === undefined ? "" : (cells[columns.difficulty] ?? "");
+    if (difficultyCell) entry.difficulty = difficultyCell;
   }
 
   if (questions.size === 0) {

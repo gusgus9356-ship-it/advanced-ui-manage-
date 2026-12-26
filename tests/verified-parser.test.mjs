@@ -67,4 +67,40 @@ for (const file of [
   assert.ok(parsed.questions.filter((q) => q.kind === "서답형").every((q) => q.answer));
 }
 
+const verticalAnswerTable = parseVerifiedMarkdown(`# 세로형 정답표 테스트
+
+## 문제
+
+1. 첫째 문제
+2. 둘째 문제
+
+## 정답 및 해설
+
+| 번호 | 정답 | 유형 | 배점 | 출처 |
+|---|---|---|---|---|
+| 1 | ① | 빈칸 | 3.6 | 테스트 출처 A |
+| 2 | ⑤ | 어휘 | 3.4 | 테스트 출처 B |
+`);
+assert.equal(verticalAnswerTable.objectiveCount, 2);
+assert.equal(verticalAnswerTable.maxScore, 7);
+assert.deepEqual(
+  verticalAnswerTable.questions.map((q) => [q.label, q.answer, q.qtype, q.points, q.source]),
+  [
+    ["1", "1", "빈칸", 3.6, "테스트 출처 A"],
+    ["2", "5", "어휘", 3.4, "테스트 출처 B"],
+  ],
+);
+
+const round2Path = join(
+  homedir(),
+  "english-exam-bot",
+  "verified",
+  "대명여고_실전모의고사_2회.verified.md",
+);
+const round2 = parseVerifiedMarkdown(readFileSync(round2Path, "utf8"), "대명여고 실전모의고사 2회");
+assert.equal(round2.objectiveCount, 21);
+assert.equal(round2.writtenCount, 11);
+assert.equal(round2.maxScore, 100);
+assert.deepEqual(round2.warnings, []);
+
 console.log("verified parser tests passed");
