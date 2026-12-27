@@ -207,6 +207,11 @@ function StudentCard({ s, onOpen }: { s: StudentSummary; onOpen: () => void }) {
         <b className={falling ? "down" : ""}>{s.accuracy === null ? "—" : `${s.accuracy}%`}</b>
       </span>
       <TrendChart data={s.spark} danger={s.care || falling} />
+      {s.engramProgress && (
+        <span className="meta" style={{ display: "block", marginTop: 8 }}>
+          ENGRAM {s.engramProgress.completed}/{s.engramProgress.total} · 현재 {s.engramProgress.currentLabel}
+        </span>
+      )}
     </button>
   );
 }
@@ -1006,7 +1011,7 @@ export default function Home() {
                 </div>
                 <section className="kpi-row three">
                   <div className="card kpi"><small>평균 정답률</small><b>{selected.accuracy === null ? "—" : `${selected.accuracy}%`}{selected.trend !== null && <span className={`trend ${selected.trend >= 0 ? "up" : "down"}`}>{selected.trend >= 0 ? "+" : ""}{selected.trend}%p</span>}</b><div className="sub">{selected.accuracy === null ? "아직 기록 없음" : "지난 회차 대비"}</div></div>
-                  <div className="card kpi"><small>완료 회차</small><b>{selected.assessmentCount}회</b><div className="sub">누적 기록</div></div>
+                  <div className="card kpi"><small>완료 회차</small><b>{selected.assessmentCount}회</b><div className="sub">{selected.engramProgress ? `ENGRAM ${selected.engramProgress.completed}/${selected.engramProgress.total} · 현재 ${selected.engramProgress.currentLabel}` : "누적 기록"}</div></div>
                   <div className="card kpi"><small>누적 오답</small><b>{selected.wrongTotal}문항</b><div className="sub">전체 누적</div></div>
                 </section>
                 <section className="chart-grid">
@@ -1473,6 +1478,7 @@ function StudentsView({
                 <span className="meta" style={{ display: "block" }}>
                   {s.school || "학교 미입력"}{s.grade ? ` · ${s.grade}` : ""} · 로그인 아이디 {s.loginId || "미발급"}
                   {s.accuracy !== null ? ` · 정답률 ${s.accuracy}%` : " · 기록 없음"}
+                  {s.engramProgress ? ` · ENGRAM ${s.engramProgress.completed}/${s.engramProgress.total} · 현재 ${s.engramProgress.currentLabel}` : ""}
                 </span>
               </span>
             </div>
@@ -2051,7 +2057,7 @@ function ExamsView({
           )}
           {exam.sections.length > 0 && (
             <div className="pending-block" style={{ margin: "0 18px 16px" }}>
-              <b>DAY 섹션</b>
+              <b>DAY 섹션{exam.title.startsWith("ENGRAM UNIT") ? " · 순차 해금 마스터 스위치" : ""}</b>
               {exam.sections.map((section) => {
                 const d = deadlineInfo(section.deadlineAt);
                 return (
@@ -2114,7 +2120,7 @@ function ExamsView({
                                   isOpen: !section.isOpen,
                                 }),
                               });
-                              setNotice(section.isOpen ? `${section.name}을 닫았어요.` : `${section.name}을 열었어요. 회차도 열려 있어야 학생이 입력할 수 있어요.`);
+                              setNotice(section.isOpen ? `${section.name} 마스터를 닫았어요.` : `${section.name} 마스터를 열었어요. ENGRAM은 이전 DAY를 제출한 학생에게만 순서대로 열려요.`);
                               await onChanged();
                             } catch (err) {
                               setNotice(err instanceof Error ? err.message : "변경하지 못했습니다.");
@@ -2123,11 +2129,11 @@ function ExamsView({
                             }
                           }}
                         >
-                          {section.isOpen ? "DAY 닫기" : "DAY 열기"}
+                          {section.isOpen ? "마스터 닫기" : "마스터 열기"}
                         </button>
                       </>
                     )}
-                    <span className={`status ${section.isOpen ? "" : "done"}`}>{section.isOpen ? "열림" : "닫힘"}</span>
+                    <span className={`status ${section.isOpen ? "" : "done"}`}>{section.isOpen ? "마스터 열림" : "마스터 닫힘"}</span>
                   </div>
                 );
               })}
@@ -2807,7 +2813,7 @@ function StudentMode({
               <small>{exam.school ? `${exam.school} · ` : ""}{exam.title}</small>
               <h1>오늘 할 DAY를 선택하세요</h1>
             </div>
-            <p className="meta">문제는 종이 자료를 보세요. 열린 DAY만 답을 입력할 수 있어요.</p>
+            <p className="meta">문제는 종이 자료를 보세요. ENGRAM은 이전 DAY를 제출하면 다음 DAY가 열려요.</p>
             {exam.sections.map((section) => {
               const d = deadlineInfo(section.deadlineAt);
               const disabled = !section.isOpen && !section.submission;
@@ -2832,6 +2838,8 @@ function StudentMode({
                   <span className={`status ${section.submission ? "done" : ""}`}>
                     {section.submission
                       ? section.submission.editable ? "답안 확인·수정" : "답안 확인"
+                      : section.isCurrent && section.isOpen ? "지금 할 DAY"
+                      : section.sequentialLocked ? "잠김"
                       : section.isOpen ? "답안 입력" : "닫힘"}
                   </span>
                 </button>
@@ -3102,14 +3110,22 @@ function StudentMode({
                         : ""}
                       {e.submission
                         ? ` · ${formatSubmittedAt(e.submission.submittedAt)} 제출 · ${e.submission.score}/${e.submission.maxScore}점${e.submission.needsReview ? " · 서술형 확인 중" : ""}`
-                        : e.isOpen ? "" : " · 마감"}
+                        : e.sections.some((section) => section.isCurrent && section.isOpen)
+                          ? ` · 지금 할 DAY ${e.sections.find((section) => section.isCurrent)?.name ?? ""}`
+                          : e.sections.some((section) => section.sequentialLocked)
+                            ? " · 이전 DAY 제출 후 열림"
+                            : e.isOpen ? "" : " · 마감"}
                       {e.isOpen ? ` · ${homeworkDeadline(e.deadlineAt)}` : ""}
                     </small>
                   </span>
                   <span className={`status ${e.alreadySubmitted ? "done" : ""}`}>
                     {e.submission
                       ? e.submission.editable ? "답안 확인·수정" : "답안 확인"
-                      : "답안 입력"}
+                      : e.sections.some((section) => section.isCurrent && section.isOpen)
+                        ? "지금 할 DAY"
+                        : e.sections.length > 0 && e.sections.every((section) => section.submission)
+                          ? "완료"
+                          : "DAY 보기"}
                   </span>
                 </button>
               ))

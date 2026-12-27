@@ -4,6 +4,8 @@ export interface StudentSummary {
   school: string;
   grade: string;
   loginId: string;
+  /** ENGRAM 순차 진도. ENGRAM 회차가 없으면 null */
+  engramProgress: { completed: number; total: number; currentLabel: string } | null;
   /** 평균 정답률(%). 기록이 없으면 null (가짜 수치 표시 금지) */
   accuracy: number | null;
   trend: number | null;
@@ -166,6 +168,12 @@ export interface StudentExamSection {
   startNumber: number;
   endNumber: number;
   isOpen: boolean;
+  /** 선생님 마스터 스위치 상태 */
+  masterOpen: boolean;
+  /** 순차 해금에서 지금 해야 할 DAY인지 */
+  isCurrent: boolean;
+  /** 이전 DAY를 제출해야 열리는지 */
+  sequentialLocked: boolean;
   deadlineAt: string | null;
   closedReason: string;
   questions: StudentExamQuestion[];

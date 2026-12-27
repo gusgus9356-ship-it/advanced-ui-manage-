@@ -3,11 +3,14 @@ import { studentSessionId } from "@/lib/server/auth";
 import { normalizeTextAnswer, objectiveAnswerCount } from "@/lib/server/grading";
 import { jsonError } from "@/lib/server/http";
 import {
+  buildEngramSequence,
+  engramUnit,
   questionsInSection,
   schoolMatches,
   sectionClosedReason,
   sectionState,
   selectSections,
+  sequentialAccess,
   type ExamSectionRow,
 } from "@/lib/server/sections";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
@@ -82,6 +85,12 @@ export async function GET() {
     }
   }
 
+  const engramSteps = buildEngramSequence(
+    (exams ?? []).map((e) => ({ id: Number(e.id), title: String(e.title), isOpen: Boolean(e.is_open) })),
+    sectionsByExam,
+  );
+  const accessBySection = sequentialAccess(engramSteps, new Set(submissionBySection.keys()));
+
   const visible = (exams ?? []).filter((e) => {
     const examSections = sectionsByExam.get(Number(e.id)) ?? [];
     const hasOpenSection = examSections.some(
@@ -97,6 +106,13 @@ export async function GET() {
         submittedExamIds.has(Number(e.id))) &&
       (examSections.length === 0 || hasOpenSection || submittedExamIds.has(Number(e.id)) || Boolean(e.is_open))
     );
+  }).sort((a, b) => {
+    const unitA = engramUnit(String(a.title));
+    const unitB = engramUnit(String(b.title));
+    if (unitA !== null && unitB !== null) return unitA - unitB;
+    if (unitA !== null) return -1;
+    if (unitB !== null) return 1;
+    return 0;
   });
   const examIds = visible.map((e) => e.id);
   const submissionIds = (submissions ?? []).map((s) => Number(s.id));
@@ -194,16 +210,24 @@ export async function GET() {
           if (!a || a.needs_review) return false;
           return normalizeTextAnswer(String(a.answer ?? "")) !== normalizeTextAnswer(String(q.answer ?? ""));
         });
-        const state = sectionState(section, Boolean(e.is_open));
+        const access = accessBySection.get(section.id);
+        const sequentialLocked = Boolean(access?.locked);
+        const state = sequentialLocked ? "section-closed" : sectionState(section, Boolean(e.is_open));
         const canEdit = state === "open" && !confirmed;
+        const lockedReason = sequentialLocked
+          ? `${access?.previousLabel || "이전 DAY"}를 제출하면 열려요.`
+          : sectionClosedReason(state, section.name);
         return {
           id: section.id,
           name: section.name,
           startNumber: section.startNumber,
           endNumber: section.endNumber,
           isOpen: state === "open",
+          masterOpen: Boolean(e.is_open) && section.isOpen,
+          isCurrent: Boolean(access?.isCurrent),
+          sequentialLocked,
           deadlineAt: section.deadlineAt,
-          closedReason: sectionClosedReason(state, section.name),
+          closedReason: lockedReason,
           questions: scoped.map(publicQuestion),
           submission: submissionView(
             row,
@@ -211,7 +235,7 @@ export async function GET() {
             canEdit,
             confirmed
               ? "선생님이 서술형 채점을 확정해서 답을 수정할 수 없어요."
-              : sectionClosedReason(state, section.name),
+              : lockedReason,
           ),
         };
       });
@@ -219,7 +243,10 @@ export async function GET() {
         id: Number(e.id),
         title: String(e.title),
         school: String(e.school || ""),
-        isOpen: Boolean(e.is_open),
+        isOpen:
+          engramUnit(String(e.title)) !== null && sectionViews.length > 0
+            ? sectionViews.some((section) => section.isOpen)
+            : Boolean(e.is_open),
         deadlineAt: (e as { deadline_at?: string | null }).deadline_at
           ? String((e as { deadline_at?: string | null }).deadline_at)
           : null,

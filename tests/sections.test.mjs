@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { gradeSubmission } from "../.test-build/grading.js";
 import {
+  buildEngramSequence,
+  engramProgress,
   normalizeSectionDefs,
   questionsInSection,
   schoolMatches,
   sectionClosedReason,
   sectionState,
   sectionStats,
+  sequentialAccess,
   splitSections,
 } from "../.test-build/sections.js";
 
@@ -120,5 +123,33 @@ const stats = sectionStats(
 assert.equal(stats.get(1).submittedCount, 2);
 assert.equal(stats.get(1).avgRate, 70);
 assert.deepEqual(stats.get(1).missingStudents, [{ id: 3, name: "다" }]);
+
+// ENGRAM 순차 해금: UNIT 01 DAY 01~06 → UNIT 02 DAY 01~06
+const seqExams = [
+  { id: 4, title: "ENGRAM UNIT 02 순서", isOpen: true },
+  { id: 3, title: "ENGRAM UNIT 01 함축", isOpen: true },
+  { id: 9, title: "일반 회차", isOpen: true },
+];
+const seqSections = new Map([
+  [3, splitSections(60, 10).map((d, i) => ({ ...d, id: 101 + i, examId: 3, sortOrder: i, isOpen: true }))],
+  [4, splitSections(60, 10).map((d, i) => ({ ...d, id: 201 + i, examId: 4, sortOrder: i, isOpen: true }))],
+]);
+const steps = buildEngramSequence(seqExams, seqSections);
+assert.equal(steps.length, 12);
+assert.equal(steps[0].label, "ENGRAM UNIT 01 함축 DAY 01");
+assert.equal(steps[6].label, "ENGRAM UNIT 02 순서 DAY 01");
+let access = sequentialAccess(steps, new Set());
+assert.equal(access.get(101).isCurrent, true);
+assert.equal(access.get(102).locked, true);
+assert.equal(access.get(201).locked, true);
+access = sequentialAccess(steps, new Set([101, 102, 103, 104, 105, 106]));
+assert.equal(access.get(201).isCurrent, true);
+assert.equal(access.get(202).locked, true);
+assert.deepEqual(engramProgress(steps, new Set([101, 102])), {
+  completed: 2,
+  total: 12,
+  currentLabel: "ENGRAM UNIT 01 함축 DAY 03",
+});
+assert.equal(engramProgress(steps, new Set(steps.map((x) => x.section.id))).currentLabel, "ENGRAM 전체 완료");
 
 console.log("sections tests passed");

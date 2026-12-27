@@ -6,7 +6,16 @@ import {
 } from "@/lib/data";
 import type { DashboardData, ParentOpenExam, ParentSubmission, ParentViewData, StudentSummary } from "@/lib/types";
 import { predictScore, typeAccuracy } from "./analytics";
-import { schoolMatches, sectionStats, selectSections, type ExamSectionRow } from "./sections";
+import {
+  buildEngramSequence,
+  engramProgress,
+  engramUnit,
+  schoolMatches,
+  sectionStats,
+  selectSections,
+  sequentialAccess,
+  type ExamSectionRow,
+} from "./sections";
 import { getServiceClient, isLiveConfigured } from "./supabase";
 
 /**
@@ -33,6 +42,7 @@ export function sampleDashboard(): DashboardData {
       school: s.school,
       grade: s.grade,
       loginId: s.loginId,
+      engramProgress: null,
       accuracy: s.accuracy,
       trend: s.trend,
       predicted: s.predicted,
@@ -184,6 +194,17 @@ export async function liveDashboard(): Promise<DashboardData> {
     sectionsByExam.set(section.examId, [...(sectionsByExam.get(section.examId) ?? []), section]);
   }
   const sectionNameById = new Map(allSections.map((section) => [section.id, section.name]));
+  const engramSteps = buildEngramSequence(
+    exams.map((e) => ({ id: Number(e.id), title: String(e.title), isOpen: Boolean(e.is_open) })),
+    sectionsByExam,
+  );
+  const submittedSectionsByStudent = new Map<number, Set<number>>();
+  for (const sub of submissions) {
+    if (!sub.section_id) continue;
+    const set = submittedSectionsByStudent.get(Number(sub.student_id)) ?? new Set<number>();
+    set.add(Number(sub.section_id));
+    submittedSectionsByStudent.set(Number(sub.student_id), set);
+  }
 
   const byStudent = new Map<number, Row[]>();
   for (const a of assessments) {
@@ -248,6 +269,7 @@ export async function liveDashboard(): Promise<DashboardData> {
       school: String(s.school || ""),
       grade: String(s.grade || ""),
       loginId: String(s.login_id || ""),
+      engramProgress: engramProgress(engramSteps, submittedSectionsByStudent.get(id) ?? new Set()),
       accuracy: avg === null ? null : Math.round(avg),
       trend,
       predicted,
@@ -517,10 +539,34 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
         section,
       ]);
     }
+    const parentEngramSteps = buildEngramSequence(
+      examRows.map((e) => ({ id: Number(e.id), title: String(e.title), isOpen: Boolean(e.is_open) })),
+      sectionsByParentExam,
+    );
+    const parentAccess = sequentialAccess(parentEngramSteps, new Set(submittedAtBySection.keys()));
+    const currentEngramStep = parentEngramSteps.find(
+      (step) => parentAccess.get(step.section.id)?.isCurrent && step.examIsOpen && step.section.isOpen,
+    );
     openExams = examRows
       .filter((e) => Boolean(e.is_open) && schoolMatches(String(e.school || ""), student.school))
       .flatMap<ParentOpenExam>((e) => {
         const examSections = sectionsByParentExam.get(Number(e.id)) ?? [];
+        if (engramUnit(String(e.title)) !== null) {
+          // ENGRAM은 순차 순서의 현재 DAY 하나만 숙제로 보여준다.
+          if (!currentEngramStep || currentEngramStep.examId !== Number(e.id)) return [];
+          const section = currentEngramStep.section;
+          return [{
+            id: section.id,
+            examId: Number(e.id),
+            sectionId: section.id,
+            sectionName: section.name,
+            title: currentEngramStep.label,
+            school: String(e.school || ""),
+            deadlineAt: section.deadlineAt,
+            submitted: false,
+            submittedAt: null,
+          }];
+        }
         if (examSections.length === 0) {
           return [{
             id: Number(e.id),
@@ -534,7 +580,6 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
             submittedAt: submittedAtByExam.get(Number(e.id)) ?? null,
           }];
         }
-        // 열린 DAY만 숙제로 보여준다. 마감 임박 순 정렬은 화면에서 한다.
         return examSections
           .filter((section) => section.isOpen)
           .map((section) => ({

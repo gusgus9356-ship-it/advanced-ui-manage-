@@ -144,6 +144,85 @@ export function sectionClosedReason(state: SectionState, sectionName: string): s
   return "";
 }
 
+/** ENGRAM UNIT 번호. ENGRAM 회차가 아니면 null. */
+export function engramUnit(title: string): number | null {
+  const match = String(title ?? "").match(/^ENGRAM\s+UNIT\s+(\d+)\b/i);
+  return match ? Number(match[1]) : null;
+}
+
+export interface SequentialStep {
+  examId: number;
+  examTitle: string;
+  unit: number;
+  examIsOpen: boolean;
+  section: ExamSectionRow;
+  label: string;
+}
+
+/**
+ * ENGRAM 순차 해금 순서: UNIT 01 DAY 01~06 → UNIT 02 DAY 01~06 → …
+ * exam/section is_open은 선생님 마스터 스위치이고, 실제 학생 접근은
+ * 이전 DAY 제출 여부로 한 단계씩 열린다.
+ */
+export function buildEngramSequence(
+  exams: { id: number; title: string; isOpen: boolean }[],
+  sectionsByExam: Map<number, ExamSectionRow[]>,
+): SequentialStep[] {
+  return exams
+    .map((exam) => ({ exam, unit: engramUnit(exam.title) }))
+    .filter((row): row is { exam: { id: number; title: string; isOpen: boolean }; unit: number } => row.unit !== null)
+    .sort((a, b) => a.unit - b.unit || a.exam.id - b.exam.id)
+    .flatMap(({ exam, unit }) =>
+      [...(sectionsByExam.get(exam.id) ?? [])]
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.startNumber - b.startNumber)
+        .map((section) => ({
+          examId: exam.id,
+          examTitle: exam.title,
+          unit,
+          examIsOpen: exam.isOpen,
+          section,
+          label: `${exam.title} ${section.name}`,
+        })),
+    );
+}
+
+export interface SequentialAccess {
+  isCurrent: boolean;
+  locked: boolean;
+  previousLabel: string;
+}
+
+export function sequentialAccess(
+  steps: SequentialStep[],
+  submittedSectionIds: Set<number>,
+): Map<number, SequentialAccess> {
+  const currentIndex = steps.findIndex((step) => !submittedSectionIds.has(step.section.id));
+  return new Map(
+    steps.map((step, index) => [
+      step.section.id,
+      {
+        isCurrent: index === currentIndex,
+        locked: currentIndex !== -1 && index > currentIndex && !submittedSectionIds.has(step.section.id),
+        previousLabel: index > 0 ? steps[index - 1].label : "",
+      },
+    ]),
+  );
+}
+
+export function engramProgress(
+  steps: SequentialStep[],
+  submittedSectionIds: Set<number>,
+): { completed: number; total: number; currentLabel: string } | null {
+  if (steps.length === 0) return null;
+  const completed = steps.filter((step) => submittedSectionIds.has(step.section.id)).length;
+  const current = steps.find((step) => !submittedSectionIds.has(step.section.id));
+  return {
+    completed,
+    total: steps.length,
+    currentLabel: current ? current.label : "ENGRAM 전체 완료",
+  };
+}
+
 export interface SectionStat {
   sectionId: number;
   submittedCount: number;

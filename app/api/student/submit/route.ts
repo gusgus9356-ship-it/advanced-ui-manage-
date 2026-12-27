@@ -3,11 +3,15 @@ import { studentSessionId } from "@/lib/server/auth";
 import { gradeSubmission, normalizeTextAnswer } from "@/lib/server/grading";
 import { jsonError, readJson } from "@/lib/server/http";
 import {
+  buildEngramSequence,
+  engramUnit,
   questionsInSection,
   schoolMatches,
   sectionClosedReason,
   sectionState,
   selectSections,
+  sequentialAccess,
+  type ExamSectionRow,
 } from "@/lib/server/sections";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 import { notifyTelegramSubmission } from "@/lib/server/telegram";
@@ -54,6 +58,28 @@ export async function POST(request: Request) {
   if (section) {
     const state = sectionState(section, Boolean(exam.is_open));
     if (state !== "open") return jsonError(sectionClosedReason(state, section.name), 409);
+    if (engramUnit(String(exam.title)) !== null) {
+      const [{ data: allExams }, { sections: allSections }, { data: mySubmissions }] = await Promise.all([
+        db.from("exams").select("id,title,is_open"),
+        selectSections(db).catch(() => ({ sections: [] as ExamSectionRow[], available: false })),
+        db.from("submissions").select("section_id").eq("student_id", studentId),
+      ]);
+      const sectionsByExam = new Map<number, ExamSectionRow[]>();
+      for (const item of allSections) {
+        sectionsByExam.set(item.examId, [...(sectionsByExam.get(item.examId) ?? []), item]);
+      }
+      const steps = buildEngramSequence(
+        (allExams ?? []).map((e) => ({ id: Number(e.id), title: String(e.title), isOpen: Boolean(e.is_open) })),
+        sectionsByExam,
+      );
+      const submitted = new Set(
+        (mySubmissions ?? []).map((row) => Number(row.section_id)).filter(Boolean),
+      );
+      const access = sequentialAccess(steps, submitted).get(section.id);
+      if (access?.locked) {
+        return jsonError(`${access.previousLabel || "이전 DAY"}를 먼저 제출해주세요.`, 409);
+      }
+    }
   }
 
   // 본인 기존 제출이 있으면 재제출로 처리한다. 섹션 회차는 같은 DAY 제출만 갱신한다.

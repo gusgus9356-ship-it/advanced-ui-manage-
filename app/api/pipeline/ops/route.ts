@@ -79,7 +79,8 @@ export async function POST(request: Request) {
     });
   }
 
-  if (action === "open-engram-day01") {
+  if (action === "close-engram" || action === "open-engram-sequential") {
+    const open = action === "open-engram-sequential";
     const { data: exams, error } = await db
       .from("exams")
       .select("id,title")
@@ -90,36 +91,26 @@ export async function POST(request: Request) {
       return jsonError(`ENGRAM UNIT 회차가 4개가 아닙니다: ${exams?.length ?? 0}개`, 409);
     }
     const examIds = exams.map((e) => Number(e.id));
+    const sectionUpdate = await db
+      .from("exam_sections")
+      .update({ is_open: open })
+      .in("exam_id", examIds)
+      .select("id,exam_id,name,is_open");
+    if (sectionUpdate.error) return jsonError(`DAY 상태 변경 실패: ${sectionUpdate.error.message}`, 500);
     const examUpdate = await db
       .from("exams")
-      .update({ is_open: true, deadline_at: null })
+      .update({ is_open: open })
       .in("id", examIds);
-    if (examUpdate.error) return jsonError(`회차 열기 실패: ${examUpdate.error.message}`, 500);
-    const closeOthers = await db
-      .from("exam_sections")
-      .update({ is_open: false })
-      .in("exam_id", examIds)
-      .neq("name", "DAY 01");
-    if (closeOthers.error) return jsonError(`DAY 닫기 실패: ${closeOthers.error.message}`, 500);
-    const openDay = await db
-      .from("exam_sections")
-      .update({ is_open: true, deadline_at: null })
-      .in("exam_id", examIds)
-      .eq("name", "DAY 01")
-      .select("id,exam_id,name,is_open,deadline_at");
-    if (openDay.error) return jsonError(`DAY 01 열기 실패: ${openDay.error.message}`, 500);
-    if (!openDay.data || openDay.data.length !== 4) {
-      return jsonError(`DAY 01 섹션이 4개가 아닙니다: ${openDay.data?.length ?? 0}개`, 409);
-    }
+    if (examUpdate.error) return jsonError(`회차 상태 변경 실패: ${examUpdate.error.message}`, 500);
     return NextResponse.json({
       ok: true,
-      exams: exams.map((e) => ({ id: Number(e.id), title: String(e.title), isOpen: true })),
-      openedSections: openDay.data.map((s) => ({
-        id: Number(s.id),
-        examId: Number(s.exam_id),
-        name: String(s.name),
-        isOpen: Boolean(s.is_open),
-        deadlineAt: s.deadline_at ? String(s.deadline_at) : null,
+      mode: open ? "sequential" : "closed",
+      exams: exams.map((e) => ({ id: Number(e.id), title: String(e.title), isOpen: open })),
+      sections: (sectionUpdate.data ?? []).map((section) => ({
+        id: Number(section.id),
+        examId: Number(section.exam_id),
+        name: String(section.name),
+        isOpen: Boolean(section.is_open),
       })),
     });
   }
