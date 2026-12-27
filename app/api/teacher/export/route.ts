@@ -41,7 +41,7 @@ export async function GET(request: Request) {
   const dataset = url.searchParams.get("dataset") ?? "submissions";
   const stamp = new Date().toISOString().slice(0, 10);
 
-  const [students, exams, questions, submissions, answers, assessments, wrongs] =
+  const [students, exams, questions, submissions, answers, assessments, wrongs, sections] =
     await Promise.all([
       selectSafe("students", "id,name,school,grade,class_name,login_id,notes,created_at"),
       selectSafe("exams", "id,title,school,is_open,source_file,created_at"),
@@ -50,7 +50,14 @@ export async function GET(request: Request) {
       selectSafe("submission_answers", "id,submission_id,question_id,answer,is_correct,earned,needs_review"),
       selectSafe("assessments", "id,student_id,title,kind,score,max_score,taken_at"),
       selectSafe("wrong_answers", "id,student_id,assessment_id,qtype,topic,count,note,created_at"),
+      selectSafe("exam_sections", "id,exam_id,name,start_number,end_number,is_open,deadline_at,sort_order,created_at"),
     ]);
+  // schema_v9 전에는 section_id가 없어도 백업이 되게 따로 조회한다.
+  const sectioned = await selectSafe(
+    "submissions",
+    "id,exam_id,student_id,section_id,score,max_score,needs_review,submitted_at",
+  );
+  const submissionRows = sectioned.length > 0 ? sectioned : submissions;
 
   if (format === "json") {
     const payload = {
@@ -59,7 +66,8 @@ export async function GET(request: Request) {
       students,
       exams,
       examQuestions: questions,
-      submissions,
+      submissions: submissionRows,
+      examSections: sections,
       submissionAnswers: answers,
       assessments,
       wrongAnswers: wrongs,
@@ -74,6 +82,7 @@ export async function GET(request: Request) {
 
   const studentName = new Map(students.map((s) => [Number(s.id), String(s.name)]));
   const examTitle = new Map(exams.map((e) => [Number(e.id), String(e.title)]));
+  const sectionName = new Map(sections.map((e) => [Number(e.id), String(e.name)]));
   let rows: Record<string, unknown>[];
   if (dataset === "students") {
     rows = students.map((s) => ({
@@ -84,10 +93,11 @@ export async function GET(request: Request) {
       id: e.id, 제목: e.title, 학교: e.school, 열림: e.is_open, 등록일: e.created_at,
     }));
   } else {
-    rows = submissions.map((s) => ({
+    rows = submissionRows.map((s) => ({
       id: s.id,
       학생: studentName.get(Number(s.student_id)) ?? s.student_id,
       회차: examTitle.get(Number(s.exam_id)) ?? s.exam_id,
+      섹션: s.section_id ? sectionName.get(Number(s.section_id)) ?? s.section_id : "",
       점수: s.score,
       만점: s.max_score,
       서답확인대기: s.needs_review,

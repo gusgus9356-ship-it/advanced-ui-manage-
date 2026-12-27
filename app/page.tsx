@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { answerKey, schools } from "@/lib/data";
-import type { DashboardData, ParentViewData, StudentExam, StudentStats, StudentSummary } from "@/lib/types";
+import type { DashboardData, ParentViewData, StudentExam, StudentExamSection, StudentStats, StudentSummary } from "@/lib/types";
 
 type View = "dashboard" | "overview" | "students" | "exams" | "prediction" | "stats" | "detail" | "settings";
 type Mode = "entry" | "teacher" | "student" | "parent";
@@ -672,7 +672,16 @@ export default function Home() {
                                   {dl.label}
                                 </small>
                               )}
-                              {exam.missingStudents.length > 0 && (
+                              {exam.sections.filter((section) => section.isOpen).map((section) => (
+                                <small key={section.id} style={{ display: "block", color: section.missingStudents.length ? "#be123c" : "var(--muted)" }}>
+                                  {section.name} 제출 {section.submittedCount}/{section.totalStudents}명
+                                  {section.avgRate !== null ? ` · 평균 정답률 ${section.avgRate}%` : ""}
+                                  {section.missingStudents.length > 0
+                                    ? ` · 미제출 ${section.missingStudents.map((m) => m.name).join(", ")}`
+                                    : ""}
+                                </small>
+                              ))}
+                              {exam.sections.length === 0 && exam.missingStudents.length > 0 && (
                                 <small style={{ display: "block", color: "#be123c" }}>
                                   미제출: {exam.missingStudents.map((m) => m.name).join(", ")}
                                 </small>
@@ -1102,11 +1111,11 @@ export default function Home() {
                     <span className={`status ${live ? "done" : ""}`}>{live ? "연결됨" : "샘플 모드"}</span>
                   </div>
                   <div className="list-row">
-                    <div><b>학생 로그인</b><div className="meta">학생 관리 화면에서 아이디 발급·비밀번호 초기화를 해요.</div></div>
+                    <div><b>학생 로그인</b><div className="meta">학생은 아이디만으로 로그인해요. 임시 비밀번호 발급은 선택 기능이에요.</div></div>
                     <span className={`status ${live ? "done" : ""}`}>{live ? "사용 가능" : "샘플 모드"}</span>
                   </div>
                   <div className="list-row">
-                    <div><b>학부모 로그인</b><div className="meta">학생 관리에서 학생별 학부모 코드를 발급하면, 학부모는 학생 아이디와 코드로 자녀 기록만 볼 수 있어요.</div></div>
+                    <div><b>학부모 로그인</b><div className="meta">학부모는 자녀 아이디만으로 자녀 기록을 볼 수 있어요. 학부모 코드 발급은 선택 기능이에요.</div></div>
                     <span className={`status ${live ? "done" : ""}`}>{live ? "사용 가능" : "샘플 모드"}</span>
                   </div>
                   <div className="list-row">
@@ -1261,7 +1270,7 @@ function StudentsView({
       <div className="page-head">
         <div>
           <h1 className="page-title">학생 관리</h1>
-          <p className="page-subtitle">학생 등록과 로그인·학부모 코드 발급을 해요.</p>
+          <p className="page-subtitle">학생 등록과 아이디 발급을 해요. 비밀번호·학부모 코드는 선택 기능이에요.</p>
         </div>
       </div>
       <div className="pills">
@@ -1387,7 +1396,7 @@ function StudentsView({
                 )}
                 {issuedParentCodes[s.id] && (
                   <span className="issued">
-                    학부모 코드: {issuedParentCodes[s.id]} (지금만 표시돼요 · 학부모는 학생 아이디와 이 코드로 로그인해요){" "}
+                    학부모 코드: {issuedParentCodes[s.id]} (지금만 표시돼요 · 선택 기능이라 기본 로그인에는 자녀 아이디만 필요해요){" "}
                     <button
                       className="ghost-btn"
                       onClick={async () => {
@@ -1413,7 +1422,7 @@ function StudentsView({
                   <button
                     className="ghost-btn"
                     onClick={async () => {
-                      if (s.hasPassword && !window.confirm(`${s.name} 비밀번호를 초기화할까요?\n\n기존 비밀번호는 바로 무효가 되고, 임시 비밀번호가 새로 발급돼요. 학생은 다음 로그인 때 본인 비밀번호로 다시 바꿔야 해요.`)) return;
+                      if (s.hasPassword && !window.confirm(`${s.name} 비밀번호를 초기화할까요?\n\n기존 비밀번호는 바로 무효가 되고, 임시 비밀번호가 새로 발급돼요. 기본 로그인은 아이디만으로 가능하고 비밀번호는 선택 기능이에요.`)) return;
                       try {
                         const body = await fetchJson("/api/teacher/students/login-issue", {
                           method: "POST",
@@ -1452,7 +1461,7 @@ function StudentsView({
                     <button
                       className="ghost-btn"
                       onClick={async () => {
-                        const ok = window.confirm(`${s.name} 학부모 코드를 폐기할까요?\n\n학부모는 더 이상 로그인할 수 없어요.`);
+                        const ok = window.confirm(`${s.name} 학부모 코드를 폐기할까요?\n\n기본 로그인은 자녀 아이디만으로 계속 가능해요.`);
                         if (!ok) return;
                         try {
                           await fetchJson("/api/teacher/students/parent-code", {
@@ -1575,6 +1584,9 @@ function ExamsView({
   const [questionEdits, setQuestionEdits] = useState<Record<number, ExamQuestionEdit[]>>({});
   const [examBusy, setExamBusy] = useState(false);
   const [allowDuplicateExam, setAllowDuplicateExam] = useState(false);
+  const [splitByDay, setSplitByDay] = useState(false);
+  const [sectionSize, setSectionSize] = useState(10);
+  const [sectionDeadlineEdits, setSectionDeadlineEdits] = useState<Record<number, string>>({});
 
   const pending = data.submissions.filter((s) => s.needsReview);
   const answerCount = [...answerString].filter((ch) => "12345①②③④⑤".includes(ch)).length;
@@ -1679,6 +1691,21 @@ function ExamsView({
           <input type="checkbox" checked={importOpen} onChange={(e) => setImportOpen(e.target.checked)} />
           등록하자마자 학생에게 열기
         </label>
+        <label className="inline-label" style={{ marginTop: 8 }}>
+          <input type="checkbox" checked={splitByDay} onChange={(e) => setSplitByDay(e.target.checked)} />
+          DAY 섹션으로 나누기
+          <input
+            type="number"
+            min={1}
+            max={500}
+            value={sectionSize}
+            disabled={!splitByDay}
+            onChange={(e) => setSectionSize(Number(e.target.value))}
+            style={{ width: 72 }}
+            aria-label="DAY당 문항 수"
+          />
+          문항씩 (예: 60문항이면 DAY 01~06, 각 DAY는 닫힌 상태로 등록)
+        </label>
         <div>
           <button
             type="button"
@@ -1697,6 +1724,7 @@ function ExamsView({
                     school: examSchool,
                     deadlineAt: deadline || null,
                     isOpen: importOpen,
+                    ...(splitByDay ? { sectionSize } : {}),
                     onDuplicate: importUpdateExisting ? "update" : "block",
                   }),
                 });
@@ -1761,7 +1789,7 @@ function ExamsView({
             try {
               const body = await fetchJson("/api/teacher/exams", {
                 method: "POST",
-                body: JSON.stringify({ title, school: examSchool, answerString, qtypes, writtenCount, writtenAnswers, deadlineAt: deadline || null, allowDuplicate: allowDuplicateExam }),
+                body: JSON.stringify({ title, school: examSchool, answerString, qtypes, writtenCount, writtenAnswers, deadlineAt: deadline || null, allowDuplicate: allowDuplicateExam, ...(splitByDay ? { sectionSize } : {}) }),
               });
               setTitle("");
               setAnswerString("");
@@ -1853,6 +1881,8 @@ function ExamsView({
                   ? ` · 미제출 ${exam.missingStudents.map((m) => m.name).join(", ")}`
                   : exam.totalStudents > 0 ? " · 전원 제출" : ""}
                 {(() => { const d = deadlineInfo(exam.deadlineAt); return d ? ` · ${d.label}` : ""; })()}
+                {exam.avgRate !== null ? ` · 평균 정답률 ${exam.avgRate}%` : ""}
+                {exam.sections.length > 0 ? ` · DAY ${exam.sections.length}개` : ""}
               </div>
               {live && (
                 <span style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6, flexWrap: "wrap" }}>
@@ -1970,6 +2000,116 @@ function ExamsView({
               <button className="ghost-btn" onClick={onStudentMode}>학생 화면</button>
             </span>
           </div>
+          {live && exam.sections.length === 0 && exam.questionCount > 10 && (
+            <div style={{ margin: "0 18px 14px" }}>
+              <button
+                className="ghost-btn"
+                disabled={examBusy}
+                onClick={async () => {
+                  if (!window.confirm(`「${exam.title}」 ${exam.questionCount}문항을 10문항씩 DAY 섹션으로 나눌까요? 각 DAY는 닫힌 상태로 만들어져요.`)) return;
+                  setExamBusy(true);
+                  try {
+                    await fetchJson("/api/teacher/exams", {
+                      method: "PATCH",
+                      body: JSON.stringify({ examId: exam.id, action: "splitSections", sectionSize: 10 }),
+                    });
+                    setNotice("DAY 섹션으로 나눴어요. 아래에서 DAY별로 열고 마감일을 정하세요.");
+                    await onChanged();
+                  } catch (err) {
+                    setNotice(err instanceof Error ? err.message : "섹션을 나누지 못했습니다.");
+                  } finally {
+                    setExamBusy(false);
+                  }
+                }}
+              >
+                10문항씩 DAY로 나누기
+              </button>
+            </div>
+          )}
+          {exam.sections.length > 0 && (
+            <div className="pending-block" style={{ margin: "0 18px 16px" }}>
+              <b>DAY 섹션</b>
+              {exam.sections.map((section) => {
+                const d = deadlineInfo(section.deadlineAt);
+                return (
+                  <div key={section.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 0", borderBottom: "1px solid var(--line)" }}>
+                    <b style={{ minWidth: 76 }}>{section.name}</b>
+                    <span className="meta">
+                      {section.startNumber}~{section.endNumber}번 · 제출 {section.submittedCount}/{section.totalStudents}명 ({section.submissionRate}%)
+                      {section.avgRate !== null ? ` · 평균 정답률 ${section.avgRate}%` : ""}
+                      {section.missingStudents.length > 0
+                        ? ` · 미제출 ${section.missingStudents.map((m) => m.name).join(", ")}`
+                        : section.totalStudents > 0 ? " · 전원 제출" : ""}
+                      {d ? ` · ${d.label}` : ""}
+                    </span>
+                    {live && (
+                      <>
+                        <input
+                          type="datetime-local"
+                          aria-label={`${section.name} 마감일`}
+                          value={sectionDeadlineEdits[section.id] ?? toLocalInput(section.deadlineAt)}
+                          onChange={(e) => setSectionDeadlineEdits((prev) => ({ ...prev, [section.id]: e.target.value }))}
+                        />
+                        <button
+                          className="ghost-btn"
+                          disabled={examBusy}
+                          onClick={async () => {
+                            setExamBusy(true);
+                            try {
+                              await fetchJson("/api/teacher/exams", {
+                                method: "PATCH",
+                                body: JSON.stringify({
+                                  examId: exam.id,
+                                  action: "updateSection",
+                                  sectionId: section.id,
+                                  deadlineAt: sectionDeadlineEdits[section.id] ?? section.deadlineAt ?? null,
+                                }),
+                              });
+                              setNotice(`${section.name} 마감일을 저장했어요.`);
+                              await onChanged();
+                            } catch (err) {
+                              setNotice(err instanceof Error ? err.message : "마감일을 저장하지 못했습니다.");
+                            } finally {
+                              setExamBusy(false);
+                            }
+                          }}
+                        >
+                          마감일 저장
+                        </button>
+                        <button
+                          className="ghost-btn"
+                          disabled={examBusy}
+                          onClick={async () => {
+                            setExamBusy(true);
+                            try {
+                              await fetchJson("/api/teacher/exams", {
+                                method: "PATCH",
+                                body: JSON.stringify({
+                                  examId: exam.id,
+                                  action: "updateSection",
+                                  sectionId: section.id,
+                                  isOpen: !section.isOpen,
+                                }),
+                              });
+                              setNotice(section.isOpen ? `${section.name}을 닫았어요.` : `${section.name}을 열었어요. 회차도 열려 있어야 학생이 입력할 수 있어요.`);
+                              await onChanged();
+                            } catch (err) {
+                              setNotice(err instanceof Error ? err.message : "변경하지 못했습니다.");
+                            } finally {
+                              setExamBusy(false);
+                            }
+                          }}
+                        >
+                          {section.isOpen ? "DAY 닫기" : "DAY 열기"}
+                        </button>
+                      </>
+                    )}
+                    <span className={`status ${section.isOpen ? "" : "done"}`}>{section.isOpen ? "열림" : "닫힘"}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {live && editingExamId === exam.id && (
             <div className="pending-block" style={{ margin: "0 18px 16px" }}>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
@@ -2171,7 +2311,7 @@ function ExamsView({
           <h3>서답형 채점 확인 대기 ({pending.length}건)</h3>
           {pending.map((sub) => (
             <div key={sub.id} className="pending-block">
-              <b>{sub.studentName}</b> · {sub.examTitle} · 현재 {sub.score}/{sub.maxScore}점
+              <b>{sub.studentName}</b> · {sub.examTitle}{sub.sectionName ? ` ${sub.sectionName}` : ""} · 현재 {sub.score}/{sub.maxScore}점
               {sub.pendingAnswers.map((a) => (
                 <div key={a.id} className="pending-row">
                   <span>
@@ -2248,7 +2388,7 @@ function ExamsView({
             <div key={sub.id} className="pending-block">
               <div className="pending-row">
                 <span>
-                  <b>{sub.studentName}</b> · {sub.examTitle} · {sub.score}/{sub.maxScore}점
+                  <b>{sub.studentName}</b> · {sub.examTitle}{sub.sectionName ? ` ${sub.sectionName}` : ""} · {sub.score}/{sub.maxScore}점
                   {sub.needsReview ? " · 서답 확인 대기" : ""}
                 </span>
                 <button
@@ -2284,12 +2424,12 @@ function ExamsView({
 }
 
 /** 답안 임시저장 (브라우저 로컬, 학생+회차 단위 키라 다른 학생과 섞이지 않음) */
-function draftKey(studentId: number, examId: number) {
-  return `exam-draft:${studentId}:${examId}`;
+function draftKey(studentId: number, examId: number, sectionId?: number | null) {
+  return sectionId ? `exam-draft:${studentId}:${examId}:${sectionId}` : `exam-draft:${studentId}:${examId}`;
 }
-function loadDraft(studentId: number, examId: number): { answers: Record<number, string>; savedAt: string } | null {
+function loadDraft(studentId: number, examId: number, sectionId?: number | null): { answers: Record<number, string>; savedAt: string } | null {
   try {
-    const raw = window.localStorage.getItem(draftKey(studentId, examId));
+    const raw = window.localStorage.getItem(draftKey(studentId, examId, sectionId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { answers?: Record<string, string>; savedAt?: string };
     if (!parsed.answers) return null;
@@ -2301,16 +2441,16 @@ function loadDraft(studentId: number, examId: number): { answers: Record<number,
     return null;
   }
 }
-function saveDraft(studentId: number, examId: number, answers: Record<number, string>) {
+function saveDraft(studentId: number, examId: number, answers: Record<number, string>, sectionId?: number | null) {
   try {
     window.localStorage.setItem(
-      draftKey(studentId, examId),
+      draftKey(studentId, examId, sectionId),
       JSON.stringify({ answers, savedAt: new Date().toISOString() }),
     );
   } catch { /* 저장소 가득 참 등 무시 */ }
 }
-function clearDraft(studentId: number, examId: number) {
-  try { window.localStorage.removeItem(draftKey(studentId, examId)); } catch { /* 무시 */ }
+function clearDraft(studentId: number, examId: number, sectionId?: number | null) {
+  try { window.localStorage.removeItem(draftKey(studentId, examId, sectionId)); } catch { /* 무시 */ }
 }
 function clearStudentDrafts(studentId: number) {
   try {
@@ -2335,10 +2475,11 @@ function StudentMode({
 }) {
   const [student, setStudent] = useState(initialStudent);
   const [loginId, setLoginId] = useState("");
-  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [exams, setExams] = useState<StudentExam[] | null>(null);
   const [exam, setExam] = useState<StudentExam | null>(null);
+  const [baseExam, setBaseExam] = useState<StudentExam | null>(null);
+  const [sectionId, setSectionId] = useState<number | null>(null);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [current, setCurrent] = useState(0);
   const [confirming, setConfirming] = useState(false);
@@ -2367,6 +2508,7 @@ function StudentMode({
       isOpen: true,
       deadlineAt: null,
       alreadySubmitted: false,
+      sections: [],
       submission: null,
       questions: answerKey.map((_, i) => ({
         id: i + 1,
@@ -2387,7 +2529,7 @@ function StudentMode({
   }, []);
 
   useEffect(() => {
-    if (student && !exam && !stats && !(live && student.mustChangePassword)) {
+    if (student && !exam && !stats) {
       fetchJson("/api/student/stats")
         .then((body) => setStats(body.stats as StudentStats))
         .catch(() => undefined);
@@ -2408,10 +2550,32 @@ function StudentMode({
     }
   }, [live, student, exams, exam, loadExams]);
 
-  const startExam = (next: StudentExam) => {
-    setExam(next);
-    const editable = !next.submission || next.submission.editable;
-    const draft = editable && student ? loadDraft(student.id, next.id) : null;
+  const startExam = (next: StudentExam, section?: StudentExamSection) => {
+    if (next.sections.length > 0 && !section) {
+      // DAY 선택 화면으로 간다.
+      setBaseExam(next);
+      setExam(next);
+      setSectionId(null);
+      setResult(null);
+      setError("");
+      return;
+    }
+    const active: StudentExam = section
+      ? {
+          ...next,
+          title: `${next.title} ${section.name}`,
+          isOpen: section.isOpen,
+          deadlineAt: section.deadlineAt,
+          questions: section.questions,
+          submission: section.submission,
+          alreadySubmitted: Boolean(section.submission),
+        }
+      : next;
+    setBaseExam(next);
+    setSectionId(section?.id ?? null);
+    setExam(active);
+    const editable = !active.submission || active.submission.editable;
+    const draft = editable && student ? loadDraft(student.id, next.id, section?.id ?? null) : null;
     const draftCount = draft ? Object.values(draft.answers).filter((v) => String(v).trim() !== "").length : 0;
     if (draft && draftCount > 0) {
       setAnswers(draft.answers);
@@ -2420,13 +2584,13 @@ function StudentMode({
       );
     } else {
       setAnswers(
-        next.submission
-          ? Object.fromEntries(Object.entries(next.submission.answers).map(([k, v]) => [Number(k), v]))
+        active.submission
+          ? Object.fromEntries(Object.entries(active.submission.answers).map(([k, v]) => [Number(k), v]))
           : {},
       );
       setDraftNotice("");
     }
-    setReadOnly(Boolean(next.submission && !next.submission.editable));
+    setReadOnly(Boolean(active.submission && !active.submission.editable));
     setCurrent(0);
     setConfirming(false);
     setResult(null);
@@ -2444,7 +2608,7 @@ function StudentMode({
     if (!exam || !student || readOnly || result) return;
     // 복수 정답을 일부만 고른 상태도 임시저장해야 새로고침 후 이어서 고를 수 있다.
     if (!Object.values(answers).some((value) => String(value).trim() !== "")) return;
-    saveDraft(student.id, exam.id, answers);
+    saveDraft(student.id, baseExam?.id ?? exam.id, answers, sectionId);
   }, [answers, exam, student, readOnly, result]);
 
   const changePassword = async () => {
@@ -2502,7 +2666,7 @@ function StudentMode({
           needsReview: false,
         }));
         const correct = details.filter((d) => d.isCorrect).length;
-        if (student) clearDraft(student.id, exam.id);
+        if (student) clearDraft(student.id, baseExam?.id ?? exam.id, sectionId);
         setDraftNotice("");
         setResult({
           score: Math.round((correct / exam.questions.length) * 100),
@@ -2514,9 +2678,9 @@ function StudentMode({
       }
       const body = await fetchJson("/api/student/submit", {
         method: "POST",
-        body: JSON.stringify({ examId: exam.id, answers }),
+        body: JSON.stringify({ examId: baseExam?.id ?? exam.id, sectionId, answers }),
       });
-      if (student) clearDraft(student.id, exam.id);
+      if (student) clearDraft(student.id, baseExam?.id ?? exam.id, sectionId);
       setDraftNotice("");
       setStats(null);
       setResult({
@@ -2550,7 +2714,7 @@ function StudentMode({
             <div className="login-hero">
               <div className="logo-mark"><Icon name="cap" size={26} /></div>
               <h1>학생 로그인</h1>
-              <p>선생님께 받은 아이디와 비밀번호로 로그인하세요.</p>
+              <p>선생님께 받은 아이디만 입력하면 로그인돼요.</p>
             </div>
             <form
               onSubmit={async (e) => {
@@ -2564,7 +2728,7 @@ function StudentMode({
                 try {
                   const body = await fetchJson("/api/student/login", {
                     method: "POST",
-                    body: JSON.stringify({ loginId, password }),
+                    body: JSON.stringify({ loginId }),
                   });
                   setStudent(body.student as { id: number; name: string; school: string; mustChangePassword?: boolean });
                   await onSessionChange();
@@ -2577,14 +2741,10 @@ function StudentMode({
                 <label htmlFor="login-id">아이디</label>
                 <input id="login-id" value={loginId} onChange={(e) => setLoginId(e.target.value)} placeholder="예: minju01" autoComplete="username" />
               </div>
-              <div className="field">
-                <label htmlFor="login-pw">비밀번호</label>
-                <input id="login-pw" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="비밀번호" autoComplete="current-password" />
-              </div>
               {error && <div className="warn">{error}</div>}
               <button className="full-btn" type="submit">로그인</button>
             </form>
-            <p className="login-hint">비밀번호를 잊었으면 선생님께 재발급을 요청하세요.<br />선생님이 임시 비밀번호를 새로 발급해 드려요.</p>
+            <p className="login-hint">아이디를 잊었으면 선생님께 확인하세요.</p>
             {!live && (
               <p className="login-hint">샘플 모드라 아무 값이나 넣어도 답안 화면으로 넘어가요.<br />환경변수를 등록하면 실제 학생 계정으로 인증합니다.</p>
             )}
@@ -2635,10 +2795,52 @@ function StudentMode({
               <button className="ghost-btn full-ghost" onClick={onBack}>선생님 화면으로</button>
             )}
           </>
+        ) : exam && exam.sections.length > 0 && !sectionId ? (
+          <>
+            <div className="phone-top">
+              <button aria-label="회차 목록으로" onClick={() => { setExam(null); setBaseExam(null); }}>‹</button>
+              <h1>DAY 선택</h1>
+              <span style={{ width: 28 }} />
+            </div>
+            <div className="exam-heading">
+              <small>{exam.school ? `${exam.school} · ` : ""}{exam.title}</small>
+              <h1>오늘 할 DAY를 선택하세요</h1>
+            </div>
+            <p className="meta">문제는 종이 자료를 보세요. 열린 DAY만 답을 입력할 수 있어요.</p>
+            {exam.sections.map((section) => {
+              const d = deadlineInfo(section.deadlineAt);
+              const disabled = !section.isOpen && !section.submission;
+              return (
+                <button
+                  key={section.id}
+                  className="exam-pick"
+                  disabled={disabled}
+                  onClick={() => startExam(exam, section)}
+                >
+                  <span>
+                    <b>{section.name}</b>
+                    <small>
+                      {section.startNumber}~{section.endNumber}번 · {section.questions.length}문항
+                      {section.submission
+                        ? ` · ${formatSubmittedAt(section.submission.submittedAt)} 제출 · ${section.submission.score}/${section.submission.maxScore}점`
+                        : ""}
+                      {section.isOpen ? ` · ${homeworkDeadline(section.deadlineAt)}` : ` · ${section.closedReason}`}
+                      {d?.overdue && section.isOpen ? " · 마감 지남" : ""}
+                    </small>
+                  </span>
+                  <span className={`status ${section.submission ? "done" : ""}`}>
+                    {section.submission
+                      ? section.submission.editable ? "답안 확인·수정" : "답안 확인"
+                      : section.isOpen ? "답안 입력" : "닫힘"}
+                  </span>
+                </button>
+              );
+            })}
+          </>
         ) : exam ? (
           <>
             <div className="phone-top exam-top">
-              <button aria-label="회차 목록으로" onClick={() => setExam(null)}>‹</button>
+              <button aria-label="회차 목록으로" onClick={() => { if (baseExam && baseExam.sections.length > 0) { setExam(baseExam); setSectionId(null); } else setExam(null); }}>‹</button>
               <span />
             </div>
             <div className="exam-heading">
@@ -2824,17 +3026,15 @@ function StudentMode({
               )}
             </div>
           </>
-        ) : student && live && (student.mustChangePassword || showPwForm) ? (
+        ) : student && live && showPwForm ? (
           <>
             <div className="phone-top">
-              <button aria-label="돌아가기" onClick={() => { if (!student.mustChangePassword) { setShowPwForm(false); setPwError(""); } else onBack(); }}>‹</button>
+              <button aria-label="돌아가기" onClick={() => { setShowPwForm(false); setPwError(""); }}>‹</button>
               <h1>비밀번호 변경</h1>
               <span style={{ width: 28 }} />
             </div>
             <p className="meta" style={{ marginTop: 14 }}>
-              {student.mustChangePassword
-                ? "선생님께 받은 임시 비밀번호예요. 본인만 아는 새 비밀번호로 바꿔야 회차를 풀 수 있어요."
-                : "지금 비밀번호를 확인하고 새 비밀번호로 바꿔요."}
+              {"비밀번호는 선택 기능이에요. 지금 비밀번호가 있을 때만 바꿀 수 있어요."}
             </p>
             <form onSubmit={async (e) => { e.preventDefault(); await changePassword(); }}>
               <div className="field">
@@ -2852,7 +3052,7 @@ function StudentMode({
               {pwError && <div className="warn">{pwError}</div>}
               <button className="full-btn" type="submit">새 비밀번호로 바꾸기</button>
             </form>
-            {!student.mustChangePassword && (
+            {(
               <button className="ghost-btn full-ghost" onClick={() => { setShowPwForm(false); setPwError(""); }}>취소</button>
             )}
           </>
@@ -2865,7 +3065,25 @@ function StudentMode({
             </div>
             <p className="meta" style={{ marginTop: 14 }}>풀 회차를 선택하세요. 문제는 종이 시험지를 보세요.</p>
             {exams && exams.some((e) => e.isOpen) && (() => {
-              const homework = exams.filter((e) => e.isOpen);
+              const homework = exams.filter((e) => e.isOpen).flatMap((e) =>
+                e.sections.length > 0
+                  ? e.sections
+                      .filter((section) => section.isOpen)
+                      .map((section) => ({
+                        key: `${e.id}-${section.id}`,
+                        title: `${e.title} ${section.name}`,
+                        deadlineAt: section.deadlineAt,
+                        submission: section.submission,
+                        open: () => startExam(e, section),
+                      }))
+                  : [{
+                      key: String(e.id),
+                      title: e.title,
+                      deadlineAt: e.deadlineAt,
+                      submission: e.submission,
+                      open: () => startExam(e),
+                    }],
+              );
               const remaining = homework.filter((e) => !e.submission);
               return (
                 <section className={`homework-card student-homework ${remaining.length > 0 ? "has-remaining" : ""}`}>
@@ -2879,7 +3097,7 @@ function StudentMode({
                     <p className="meta homework-sub">진행 중인 숙제 {homework.length}개를 모두 제출했어요.</p>
                   ) : (
                     remaining.map((e) => (
-                      <button key={e.id} className="homework-row homework-row-btn" onClick={() => startExam(e)}>
+                      <button key={e.key} className="homework-row homework-row-btn" onClick={e.open}>
                         <span>
                           <b>{e.title}</b>
                           <span className="meta homework-row-meta">{homeworkDeadline(e.deadlineAt)}</span>
@@ -2909,6 +3127,9 @@ function StudentMode({
                     <b>{e.title}</b>
                     <small>
                       {e.school || "전체 학교"} · {e.questions.length}문항
+                      {e.sections.length > 0
+                        ? ` · DAY ${e.sections.filter((section) => section.submission).length}/${e.sections.length} 제출`
+                        : ""}
                       {e.submission
                         ? ` · ${formatSubmittedAt(e.submission.submittedAt)} 제출 · ${e.submission.score}/${e.submission.maxScore}점${e.submission.needsReview ? " · 서술형 확인 중" : ""}`
                         : e.isOpen ? "" : " · 마감"}
@@ -3014,7 +3235,7 @@ function RoleSelect({
     {
       mode: "student",
       title: "학생",
-      desc: student ? `${student.name} 학생 로그인됨` : "아이디·비밀번호로 답안 입력",
+      desc: student ? `${student.name} 학생 로그인됨` : "아이디만으로 답안 입력",
       icon: "clipboard",
     },
     {
@@ -3022,7 +3243,7 @@ function RoleSelect({
       title: "학부모",
       desc: parent
         ? `${parent.name} 학생 리포트 바로 보기`
-        : "학생 아이디·코드로 자녀 기록 조회",
+        : "자녀 아이디만으로 자녀 기록 조회",
       icon: "users",
     },
   ];
@@ -3065,7 +3286,6 @@ function ParentMode({
 }) {
   const [parent, setParent] = useState(initialParent);
   const [loginId, setLoginId] = useState("");
-  const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<ParentViewData | null>(null);
@@ -3104,7 +3324,7 @@ function ParentMode({
           <div className="login-hero">
             <div className="logo-mark"><Icon name="users" size={26} /></div>
             <h1>학부모 로그인</h1>
-            <p>학생 아이디와 선생님께 받은 학부모 코드를 입력하세요.<br />자녀 기록만 볼 수 있어요.</p>
+            <p>자녀 아이디만 입력하면 자녀 기록을 볼 수 있어요.</p>
           </div>
           <form
             onSubmit={async (e) => {
@@ -3118,7 +3338,7 @@ function ParentMode({
                 }
                 const body = await fetchJson("/api/parent/login", {
                   method: "POST",
-                  body: JSON.stringify({ loginId, code }),
+                  body: JSON.stringify({ loginId }),
                 });
                 setParent(body.student as { id: number; name: string; school: string });
                 await onSessionChange();
@@ -3140,22 +3360,12 @@ function ParentMode({
                 autoComplete="username"
               />
             </div>
-            <div className="field">
-              <label htmlFor="parent-code">학부모 코드</label>
-              <input
-                id="parent-code"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="예: K7M2-9QX4"
-                autoComplete="one-time-code"
-              />
-            </div>
             {error && <div className="warn">{error}</div>}
             <button className="full-btn" type="submit" disabled={busy}>{busy ? "확인 중…" : "자녀 리포트 보기"}</button>
           </form>
-          <p className="login-hint">학부모 코드를 잊었으면 선생님께 재발급을 요청하세요.<br />재발급하면 이전 코드는 무효가 돼요.</p>
+          <p className="login-hint">자녀 아이디를 잊었으면 선생님께 확인하세요.</p>
           {!live && (
-            <p className="login-hint">샘플 모드라 아무 값이나 넣어도 예시 리포트로 넘어가요.<br />실제 데이터에서는 선생님이 발급한 코드가 필요해요.</p>
+            <p className="login-hint">샘플 모드라 아무 값이나 넣어도 예시 리포트로 넘어가요.<br />실제 데이터에서는 등록된 자녀 아이디가 필요해요.</p>
           )}
         </div>
       </div>
@@ -3215,7 +3425,7 @@ function ParentMode({
               {homework.map((e) => {
                 const d = deadlineInfo(e.deadlineAt);
                 return (
-                  <div className="homework-row" key={e.id}>
+                  <div className="homework-row" key={`${e.examId}-${e.sectionId ?? "all"}`}>
                     <div>
                       <b>{e.title}</b>
                       <div className="meta">
@@ -3300,7 +3510,7 @@ function ParentMode({
             (showAllSubmissions ? view.submissions : view.submissions.slice(0, 10)).map((s) => (
               <div className="list-row" key={s.id}>
                 <div>
-                  <b>{s.examTitle}</b>
+                  <b>{s.examTitle}{s.sectionName && !s.examTitle.includes(s.sectionName) ? ` ${s.sectionName}` : ""}</b>
                   <div className="meta">
                     {s.submittedAt ? formatSubmittedAt(s.submittedAt) : "샘플 기록"}
                     {s.needsReview ? " · 서답형 확인 중" : ""}

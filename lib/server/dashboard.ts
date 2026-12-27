@@ -6,6 +6,7 @@ import {
 } from "@/lib/data";
 import type { DashboardData, ParentOpenExam, ParentSubmission, ParentViewData, StudentSummary } from "@/lib/types";
 import { predictScore, typeAccuracy } from "./analytics";
+import { schoolMatches, sectionStats, selectSections, type ExamSectionRow } from "./sections";
 import { getServiceClient, isLiveConfigured } from "./supabase";
 
 /**
@@ -64,6 +65,8 @@ export function sampleDashboard(): DashboardData {
       totalStudents: e.total,
       status: e.status,
       missingStudents: [],
+      sections: [],
+      avgRate: null,
     })),
     trashExams: [],
     submissions: [],
@@ -158,6 +161,24 @@ async function selectExamQuestions(): Promise<Row[]> {
   }
 }
 
+async function selectSubmissions(): Promise<Row[]> {
+  try {
+    return await selectAll(
+      "submissions",
+      "id,exam_id,student_id,score,max_score,needs_review,submitted_at,section_id",
+      { column: "submitted_at", ascending: false },
+    );
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("section_id")) {
+      return selectAll("submissions", "id,exam_id,student_id,score,max_score,needs_review,submitted_at", {
+        column: "submitted_at",
+        ascending: false,
+      });
+    }
+    throw err;
+  }
+}
+
 export async function liveDashboard(): Promise<DashboardData> {
   const [students, assessments, wrongs, exams, questions, submissions, subAnswers, analyses] = await Promise.all([
     selectStudents(),
@@ -165,10 +186,20 @@ export async function liveDashboard(): Promise<DashboardData> {
     selectAll("wrong_answers", "id,student_id,qtype,topic,count,note,created_at", { column: "created_at", ascending: false }),
     selectExams(),
     selectExamQuestions(),
-    selectAll("submissions", "id,exam_id,student_id,score,max_score,needs_review,submitted_at", { column: "submitted_at", ascending: false }),
+    selectSubmissions(),
     selectAll("submission_answers", "id,submission_id,question_id,answer,is_correct,earned,needs_review"),
     selectAll("wrong_analyses", "id,student_id,content,created_at", { column: "created_at", ascending: false }),
   ]);
+
+  const { sections: allSections } = await selectSections(getServiceClient()).catch(() => ({
+    sections: [] as ExamSectionRow[],
+    available: false,
+  }));
+  const sectionsByExam = new Map<number, ExamSectionRow[]>();
+  for (const section of allSections) {
+    sectionsByExam.set(section.examId, [...(sectionsByExam.get(section.examId) ?? []), section]);
+  }
+  const sectionNameById = new Map(allSections.map((section) => [section.id, section.name]));
 
   const byStudent = new Map<number, Row[]>();
   for (const a of assessments) {
@@ -300,8 +331,36 @@ export async function liveDashboard(): Promise<DashboardData> {
     students: summaries,
     exams: exams.map((e) => {
       const school = String(e.school || "");
-      const targets = school ? students.filter((s) => String(s.school) === school) : students;
-      const submitted = submittedByExam.get(Number(e.id)) ?? new Set<number>();
+      const targets = students.filter((s) => schoolMatches(school, String(s.school || "")));
+      const examSections = sectionsByExam.get(Number(e.id)) ?? [];
+      const examSubmissions = submissions.filter((sub) => Number(sub.exam_id) === Number(e.id));
+      const stats = sectionStats(
+        examSections,
+        examSubmissions.map((sub) => ({
+          sectionId: sub.section_id ? Number(sub.section_id) : null,
+          studentId: Number(sub.student_id),
+          score: Number(sub.score),
+          maxScore: Number(sub.max_score),
+        })),
+        targets.map((s) => ({ id: Number(s.id), name: String(s.name) })),
+      );
+      // 섹션 회차의 제출 완료는 모든 DAY를 낸 학생 기준, 아니면 기존 제출 기준이다.
+      const completed = examSections.length
+        ? new Set(
+            targets
+              .filter((s) =>
+                examSections.every((section) =>
+                  examSubmissions.some(
+                    (sub) => Number(sub.section_id) === section.id && Number(sub.student_id) === Number(s.id),
+                  ),
+                ),
+              )
+              .map((s) => Number(s.id)),
+          )
+        : submittedByExam.get(Number(e.id)) ?? new Set<number>();
+      const rates = examSubmissions
+        .filter((sub) => Number(sub.max_score) > 0)
+        .map((sub) => (Number(sub.score) / Number(sub.max_score)) * 100);
       return {
         id: Number(e.id),
         title: String(e.title),
@@ -309,12 +368,32 @@ export async function liveDashboard(): Promise<DashboardData> {
         isOpen: Boolean(e.is_open),
         deadlineAt: e.deadline_at ? String(e.deadline_at) : null,
         questionCount: questionCountByExam.get(Number(e.id)) ?? 0,
-        submittedCount: submitted.size,
+        submittedCount: completed.size,
         totalStudents: targets.length,
         status: e.is_open ? "진행 중" : "마감",
         missingStudents: targets
-          .filter((s) => !submitted.has(Number(s.id)))
+          .filter((s) => !completed.has(Number(s.id)))
           .map((s) => ({ id: Number(s.id), name: String(s.name) })),
+        sections: examSections.map((section) => {
+          const stat = stats.get(section.id);
+          return {
+            id: section.id,
+            name: section.name,
+            startNumber: section.startNumber,
+            endNumber: section.endNumber,
+            isOpen: section.isOpen,
+            deadlineAt: section.deadlineAt,
+            questionCount: Math.max(0, section.endNumber - section.startNumber + 1),
+            submittedCount: stat?.submittedCount ?? 0,
+            totalStudents: stat?.totalStudents ?? targets.length,
+            submissionRate: stat?.submissionRate ?? 0,
+            avgRate: stat?.avgRate ?? null,
+            missingStudents: stat?.missingStudents ?? [],
+          };
+        }),
+        avgRate: rates.length
+          ? Math.round((rates.reduce((a, b) => a + b, 0) / rates.length) * 10) / 10
+          : null,
       };
     }),
     trashExams: (await selectTrashExams()).map((e) => ({
@@ -328,11 +407,14 @@ export async function liveDashboard(): Promise<DashboardData> {
       totalStudents: 0,
       status: "휴지통",
       missingStudents: [],
+      sections: [],
+      avgRate: null,
     })),
     submissions: submissions.slice(0, 30).map((sub) => ({
       id: Number(sub.id),
       examId: Number(sub.exam_id),
       examTitle: examTitle.get(Number(sub.exam_id)) ?? "",
+      sectionName: sub.section_id ? sectionNameById.get(Number(sub.section_id)) ?? "" : "",
       studentId: Number(sub.student_id),
       studentName: studentName.get(Number(sub.student_id)) ?? "",
       score: Number(sub.score),
@@ -398,12 +480,25 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
   if (data.mode === "live") {
     // 대시보드 제출 목록(최근 30건)에서 자르면 자녀 기록이 밀릴 수 있어 직접 조회한다.
     const db = getServiceClient();
-    const { data: rows, error } = await db
+    let rowsQuery = await db
       .from("submissions")
-      .select("id,exam_id,score,max_score,needs_review,submitted_at")
+      .select("id,exam_id,score,max_score,needs_review,submitted_at,section_id")
       .eq("student_id", studentId)
       .order("submitted_at", { ascending: false });
+    if (rowsQuery.error && rowsQuery.error.message.includes("section_id")) {
+      rowsQuery = (await db
+        .from("submissions")
+        .select("id,exam_id,score,max_score,needs_review,submitted_at")
+        .eq("student_id", studentId)
+        .order("submitted_at", { ascending: false })) as typeof rowsQuery;
+    }
+    const { data: rows, error } = rowsQuery;
     if (error) throw new Error(`제출 기록 조회 실패: ${error.message}`);
+    const { sections: parentSections } = await selectSections(db).catch(() => ({
+      sections: [] as ExamSectionRow[],
+      available: false,
+    }));
+    const parentSectionName = new Map(parentSections.map((section) => [section.id, section.name]));
     const examIds = Array.from(new Set((rows ?? []).map((r) => Number(r.exam_id))));
     const titles = new Map<number, string>();
     if (examIds.length > 0) {
@@ -413,6 +508,9 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
     submissions = (rows ?? []).map((r) => ({
       id: Number(r.id),
       examTitle: titles.get(Number(r.exam_id)) ?? "회차",
+      sectionName: (r as { section_id?: number | null }).section_id
+        ? parentSectionName.get(Number((r as { section_id?: number | null }).section_id)) ?? ""
+        : "",
       score: Number(r.score),
       maxScore: Number(r.max_score),
       needsReview: Boolean(r.needs_review),
@@ -420,26 +518,63 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
     }));
     // 자녀 학교 대상 열린 회차 + 마감일 (제출 여부 포함)
     const submittedAtByExam = new Map<number, string>();
+    const submittedAtBySection = new Map<number, string>();
     for (const r of rows ?? []) {
       const examId = Number(r.exam_id);
       if (!submittedAtByExam.has(examId)) submittedAtByExam.set(examId, String(r.submitted_at));
+      const sectionId = (r as { section_id?: number | null }).section_id;
+      if (sectionId && !submittedAtBySection.has(Number(sectionId))) {
+        submittedAtBySection.set(Number(sectionId), String(r.submitted_at));
+      }
     }
     const examRows = await selectExams("id,title,school,is_open");
+    const sectionsByParentExam = new Map<number, ExamSectionRow[]>();
+    for (const section of parentSections) {
+      sectionsByParentExam.set(section.examId, [
+        ...(sectionsByParentExam.get(section.examId) ?? []),
+        section,
+      ]);
+    }
     openExams = examRows
-      .filter((e) => Boolean(e.is_open) && (!e.school || !student.school || String(e.school) === student.school))
-      .map((e) => ({
-        id: Number(e.id),
-        title: String(e.title),
-        school: String(e.school || ""),
-        deadlineAt: e.deadline_at ? String(e.deadline_at) : null,
-        submitted: submittedAtByExam.has(Number(e.id)),
-        submittedAt: submittedAtByExam.get(Number(e.id)) ?? null,
-      }));
+      .filter((e) => Boolean(e.is_open) && schoolMatches(String(e.school || ""), student.school))
+      .flatMap<ParentOpenExam>((e) => {
+        const examSections = sectionsByParentExam.get(Number(e.id)) ?? [];
+        if (examSections.length === 0) {
+          return [{
+            id: Number(e.id),
+            examId: Number(e.id),
+            sectionId: null,
+            sectionName: "",
+            title: String(e.title),
+            school: String(e.school || ""),
+            deadlineAt: e.deadline_at ? String(e.deadline_at) : null,
+            submitted: submittedAtByExam.has(Number(e.id)),
+            submittedAt: submittedAtByExam.get(Number(e.id)) ?? null,
+          }];
+        }
+        // 열린 DAY만 숙제로 보여준다. 마감 임박 순 정렬은 화면에서 한다.
+        return examSections
+          .filter((section) => section.isOpen)
+          .map((section) => ({
+            id: section.id,
+            examId: Number(e.id),
+            sectionId: section.id,
+            sectionName: section.name,
+            title: `${String(e.title)} ${section.name}`,
+            school: String(e.school || ""),
+            deadlineAt: section.deadlineAt,
+            submitted: submittedAtBySection.has(section.id),
+            submittedAt: submittedAtBySection.get(section.id) ?? null,
+          }));
+      });
   } else {
     openExams = data.exams
       .filter((e) => e.isOpen && (!e.school || !student.school || e.school === student.school))
       .map((e, i) => ({
         id: e.id,
+        examId: e.id,
+        sectionId: null,
+        sectionName: "",
         title: e.title,
         school: e.school,
         deadlineAt: e.deadlineAt,
@@ -450,6 +585,7 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
       .map((score, i) => ({
         id: i + 1,
         examTitle: `샘플 회차 ${i + 1}`,
+        sectionName: "",
         score,
         maxScore: 100,
         needsReview: false,
@@ -465,6 +601,7 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
       id: s.id,
       examId: 0,
       examTitle: s.examTitle,
+      sectionName: s.sectionName,
       studentId,
       studentName: student.name,
       score: s.score,

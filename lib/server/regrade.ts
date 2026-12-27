@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { gradeSubmission, normalizeTextAnswer, type GradableQuestion } from "./grading";
+import { questionsInSection, selectSections } from "./sections";
 
 interface Row {
   [key: string]: unknown;
@@ -21,12 +22,13 @@ export async function regradeExam(
 ): Promise<{ submissionCount: number; maxScore: number }> {
   const { data: questionRows, error: qError } = await db
     .from("exam_questions")
-    .select("id,label,kind,answer,qtype,points")
+    .select("id,number,label,kind,answer,qtype,points")
     .eq("exam_id", examId)
     .order("number", { ascending: true });
   if (qError || !questionRows) throw new Error(`문항 조회 실패: ${qError?.message ?? ""}`);
-  const questions: GradableQuestion[] = questionRows.map((q) => ({
+  const questions: (GradableQuestion & { number: number })[] = questionRows.map((q) => ({
     id: Number(q.id),
+    number: Number(q.number),
     label: String(q.label),
     kind: String(q.kind),
     answer: String(q.answer ?? ""),
@@ -40,11 +42,23 @@ export async function regradeExam(
   const { data: exam } = await db.from("exams").select("title").eq("id", examId).maybeSingle();
   const examTitle = String(exam?.title ?? "");
 
-  const { data: submissions, error: sError } = await db
+  let submissionsQuery = await db
     .from("submissions")
-    .select("id,student_id,assessment_id")
+    .select("id,student_id,assessment_id,section_id")
     .eq("exam_id", examId);
+  if (submissionsQuery.error && submissionsQuery.error.message.includes("section_id")) {
+    submissionsQuery = (await db
+      .from("submissions")
+      .select("id,student_id,assessment_id")
+      .eq("exam_id", examId)) as typeof submissionsQuery;
+  }
+  const { data: submissions, error: sError } = submissionsQuery;
   if (sError) throw new Error(`제출 조회 실패: ${sError.message}`);
+  const { sections } = await selectSections(db, [examId]).catch(() => ({
+    sections: [],
+    available: false,
+  }));
+  const sectionById = new Map(sections.map((section) => [section.id, section]));
 
   for (const sub of submissions ?? []) {
     const { data: prevAnswers } = await db
@@ -55,7 +69,11 @@ export async function regradeExam(
     const answers: Record<number, string> = {};
     for (const a of prevAnswers ?? []) answers[Number(a.question_id)] = String(a.answer ?? "");
 
-    const graded = gradeSubmission(questions, answers);
+    // 섹션 제출은 그 DAY 범위만 재채점한다. 다른 DAY 답안을 만들지 않는다.
+    const sectionId = (sub as { section_id?: number | null }).section_id;
+    const section = sectionId ? sectionById.get(Number(sectionId)) : undefined;
+    const targetQuestions = section ? questionsInSection(questions, section) : questions;
+    const graded = gradeSubmission(targetQuestions, answers);
     let score = 0;
     let needsReview = false;
     for (const detail of graded.details) {
@@ -96,7 +114,7 @@ export async function regradeExam(
       }
     }
     // 문항이 삭제된 경우 남은 답안 행 정리
-    const validIds = new Set(questions.map((q) => q.id));
+    const validIds = new Set(targetQuestions.map((q) => q.id));
     const stale = (prevAnswers ?? []).filter((a) => !validIds.has(Number(a.question_id)));
     if (stale.length > 0) {
       await db.from("submission_answers").delete().in("id", stale.map((a) => a.id));
@@ -105,11 +123,11 @@ export async function regradeExam(
     score = Math.round(score * 100) / 100;
     await db
       .from("submissions")
-      .update({ score, max_score: maxScore, needs_review: needsReview })
+      .update({ score, max_score: graded.maxScore, needs_review: needsReview })
       .eq("id", sub.id);
     const assessmentId = Number(sub.assessment_id) || null;
     if (assessmentId) {
-      await db.from("assessments").update({ score, max_score: maxScore }).eq("id", assessmentId);
+      await db.from("assessments").update({ score, max_score: graded.maxScore }).eq("id", assessmentId);
       await db.from("wrong_answers").delete().eq("assessment_id", assessmentId);
       const wrongRows = graded.details
         .filter((d) => !d.is_correct)
@@ -151,6 +169,8 @@ export async function deleteExamCascade(db: SupabaseClient, examId: number): Pro
     await db.from("assessments").delete().in("id", assessmentIds);
   }
   await db.from("synced_files").delete().eq("exam_id", examId);
+  // exam_sections는 FK cascade로 지워지지만, 테이블이 없을 수도 있어 오류를 무시한다.
+  await db.from("exam_sections").delete().eq("exam_id", examId);
   await db.from("exam_questions").delete().eq("exam_id", examId);
   const { error } = await db.from("exams").delete().eq("id", examId);
   if (error) throw new Error(`회차 삭제 실패: ${error.message}`);

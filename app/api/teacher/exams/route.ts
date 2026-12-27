@@ -2,6 +2,13 @@ import { NextResponse } from "next/server";
 import { normalizeQtype, parseAnswerString } from "@/lib/server/grading";
 import { jsonError, readJson, requireTeacher } from "@/lib/server/http";
 import { deleteExamCascade } from "@/lib/server/regrade";
+import {
+  normalizeSectionDefs,
+  replaceSections,
+  sectionDefsFromBody,
+  selectSections,
+  splitSections,
+} from "@/lib/server/sections";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 
 export const dynamic = "force-dynamic";
@@ -49,6 +56,9 @@ export async function POST(request: Request) {
   const deadlineAt = deadlineRaw && !Number.isNaN(new Date(deadlineRaw).getTime())
     ? new Date(deadlineRaw).toISOString()
     : null;
+
+  const sectionResult = sectionDefsFromBody(body, answers.length + writtenCount);
+  if (sectionResult.error) return jsonError(sectionResult.error);
 
   const db = getServiceClient();
   if (body.allowDuplicate !== true) {
@@ -109,7 +119,24 @@ export async function POST(request: Request) {
     await db.from("exams").delete().eq("id", exam.id);
     return jsonError(`문항 등록 실패: ${qError.message}`, 500);
   }
-  return NextResponse.json({ ok: true, examId: exam.id, questionCount: questions.length, deadlineSaved });
+  let savedSections: { id: number; name: string }[] = [];
+  if (sectionResult.sections.length > 0) {
+    try {
+      const saved = await replaceSections(db, Number(exam.id), sectionResult.sections);
+      savedSections = saved.map((section) => ({ id: section.id, name: section.name }));
+    } catch (err) {
+      await db.from("exam_questions").delete().eq("exam_id", exam.id);
+      await db.from("exams").delete().eq("id", exam.id);
+      return jsonError(err instanceof Error ? err.message : "섹션을 저장하지 못했습니다.", 409);
+    }
+  }
+  return NextResponse.json({
+    ok: true,
+    examId: exam.id,
+    questionCount: questions.length,
+    deadlineSaved,
+    sections: savedSections,
+  });
 }
 
 /** 회차 수정: 제목/학교/열림 상태/마감일, 휴지통 복원 */
@@ -131,6 +158,58 @@ export async function PATCH(request: Request) {
       return jsonError(`복원 실패: ${error.message}`, 500);
     }
     return NextResponse.json({ ok: true, restored: true });
+  }
+
+  // DAY 섹션 구성: 자동 분할 / 직접 지정 / 개별 열기·마감
+  if (body.action === "splitSections" || body.action === "setSections" || body.action === "updateSection") {
+    const { data: examRow } = await db.from("exams").select("id").eq("id", examId).maybeSingle();
+    if (!examRow) return jsonError("회차를 찾을 수 없습니다.", 404);
+    try {
+      if (body.action === "updateSection") {
+        const sectionId = Number(body.sectionId);
+        if (!sectionId) return jsonError("sectionId가 필요합니다.");
+        const { sections, available } = await selectSections(db, [examId]);
+        if (!available) return jsonError("DAY 섹션은 Supabase에서 schema_v9.sql을 실행한 뒤 사용할 수 있어요.", 409);
+        const current = sections.find((section) => section.id === sectionId);
+        if (!current) return jsonError("섹션을 찾을 수 없습니다.", 404);
+        const next = sections.map((section) =>
+          section.id === sectionId
+            ? {
+                ...section,
+                name: typeof body.name === "string" && body.name.trim() ? body.name.trim() : section.name,
+                isOpen: typeof body.isOpen === "boolean" ? body.isOpen : section.isOpen,
+                deadlineAt:
+                  "deadlineAt" in body
+                    ? String(body.deadlineAt ?? "").trim() &&
+                      !Number.isNaN(new Date(String(body.deadlineAt)).getTime())
+                      ? new Date(String(body.deadlineAt)).toISOString()
+                      : null
+                    : section.deadlineAt,
+              }
+            : section,
+        );
+        const saved = await replaceSections(db, examId, next);
+        return NextResponse.json({ ok: true, sections: saved });
+      }
+      const { count } = await db
+        .from("exam_questions")
+        .select("id", { count: "exact", head: true })
+        .eq("exam_id", examId);
+      const questionCount = count ?? 0;
+      if (questionCount === 0) return jsonError("문항이 없는 회차는 섹션을 나눌 수 없어요.", 409);
+      const defs =
+        body.action === "splitSections"
+          ? splitSections(questionCount, Number(body.sectionSize ?? 10) || 10)
+          : normalizeSectionDefs(body.sections, questionCount).sections;
+      if (body.action === "setSections") {
+        const checked = normalizeSectionDefs(body.sections, questionCount);
+        if (checked.error) return jsonError(checked.error);
+      }
+      const saved = await replaceSections(db, examId, defs, { preserveState: true });
+      return NextResponse.json({ ok: true, sections: saved });
+    } catch (err) {
+      return jsonError(err instanceof Error ? err.message : "섹션을 저장하지 못했습니다.", 409);
+    }
   }
 
   const update: Record<string, unknown> = {};

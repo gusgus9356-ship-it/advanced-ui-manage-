@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { checkPipelineSyncSecret, teacherSession } from "@/lib/server/auth";
 import { jsonError, readJson } from "@/lib/server/http";
 import { regradeExam } from "@/lib/server/regrade";
+import { replaceSections, sectionDefsFromBody, type SectionDef } from "@/lib/server/sections";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 import { parseVerifiedMarkdown } from "@/lib/server/verified";
 
@@ -49,6 +50,8 @@ export async function POST(request: Request) {
   }
 
   const title = requestedTitle || parsed.title;
+  const sectionResult = sectionDefsFromBody(body, parsed.questions.length);
+  if (sectionResult.error) return jsonError(sectionResult.error, 422);
   const summary = {
     title,
     school,
@@ -57,6 +60,13 @@ export async function POST(request: Request) {
     writtenCount: parsed.writtenCount,
     maxScore: parsed.maxScore,
     warnings: parsed.warnings,
+    sections: sectionResult.sections.map((section) => ({
+      name: section.name,
+      startNumber: section.startNumber,
+      endNumber: section.endNumber,
+      isOpen: section.isOpen,
+      deadlineAt: section.deadlineAt,
+    })),
     questions: parsed.questions.map((q) => ({
       label: q.label,
       kind: q.kind,
@@ -152,6 +162,7 @@ export async function POST(request: Request) {
       fileName,
       sourceHash,
       questions: parsed.questions,
+      sections: sectionResult.sections,
     });
     return NextResponse.json({ ok: true, duplicate: false, updated: true, ...updated, ...summary });
   }
@@ -205,6 +216,23 @@ export async function POST(request: Request) {
     return jsonError(`문항 자동 등록 실패: ${questionInsert.error.message}`, 500);
   }
 
+  let savedSections: { id: number; name: string; startNumber: number; endNumber: number }[] = [];
+  if (sectionResult.sections.length > 0) {
+    try {
+      const saved = await replaceSections(db, Number(exam.id), sectionResult.sections);
+      savedSections = saved.map((section) => ({
+        id: section.id,
+        name: section.name,
+        startNumber: section.startNumber,
+        endNumber: section.endNumber,
+      }));
+    } catch (err) {
+      await db.from("exam_questions").delete().eq("exam_id", exam.id);
+      await db.from("exams").delete().eq("id", exam.id);
+      return jsonError(err instanceof Error ? err.message : "섹션을 저장하지 못했습니다.", 409);
+    }
+  }
+
   const { error: syncError } = await db
     .from("synced_files")
     .insert({ file_name: fileName, file_hash: sourceHash, exam_id: exam.id });
@@ -219,6 +247,7 @@ export async function POST(request: Request) {
     examId: Number(exam.id),
     deadlineSaved,
     rubricSaved,
+    savedSections,
     ...summary,
   });
 }
@@ -237,6 +266,7 @@ async function updateExistingExam(
     deadlineAt: string | null;
     fileName: string;
     sourceHash: string;
+    sections: SectionDef[];
     questions: {
       number: number;
       label: string;
@@ -250,7 +280,13 @@ async function updateExistingExam(
       rubric: string;
     }[];
   },
-): Promise<{ examId: number; regraded: number; deadlineSaved: boolean; rubricSaved: boolean }> {
+): Promise<{
+  examId: number;
+  regraded: number;
+  deadlineSaved: boolean;
+  rubricSaved: boolean;
+  savedSections: { id: number; name: string; startNumber: number; endNumber: number }[];
+}> {
   const { data: oldRows } = await db
     .from("exam_questions")
     .select("id,number,label,kind,answer,qtype,points")
@@ -321,6 +357,18 @@ async function updateExistingExam(
     exam_id: examId,
   });
 
+  // 섹션을 지정한 재등록은 구성을 갱신하되 기존 DAY 열림/마감 상태는 유지한다.
+  let savedSections: { id: number; name: string; startNumber: number; endNumber: number }[] = [];
+  if (args.sections.length > 0) {
+    const saved = await replaceSections(db, examId, args.sections, { preserveState: true });
+    savedSections = saved.map((section) => ({
+      id: section.id,
+      name: section.name,
+      startNumber: section.startNumber,
+      endNumber: section.endNumber,
+    }));
+  }
+
   const regraded = await regradeExam(
     db,
     examId,
@@ -333,5 +381,5 @@ async function updateExistingExam(
       points: Number(q.points),
     })),
   );
-  return { examId, regraded: regraded.submissionCount, deadlineSaved, rubricSaved };
+  return { examId, regraded: regraded.submissionCount, deadlineSaved, rubricSaved, savedSections };
 }

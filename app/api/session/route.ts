@@ -15,24 +15,17 @@ export async function GET() {
     const db = getServiceClient();
     const studentId = await studentSessionId();
     if (studentId) {
-      let { data, error } = await db
+      const { data } = await db
         .from("students")
-        .select("id,name,school,must_change_password")
+        .select("id,name,school")
         .eq("id", studentId)
         .maybeSingle();
-      if (error && error.message.includes("must_change_password")) {
-        ({ data } = await db
-          .from("students")
-          .select("id,name,school")
-          .eq("id", studentId)
-          .maybeSingle());
-      }
       if (data) {
         student = {
           id: Number(data.id),
           name: String(data.name),
           school: String(data.school || ""),
-          mustChangePassword: Boolean((data as { must_change_password?: boolean }).must_change_password),
+          mustChangePassword: false,
         };
       }
     }

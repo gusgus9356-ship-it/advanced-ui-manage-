@@ -24,6 +24,21 @@ export interface StudentSummary {
   color: string;
 }
 
+export interface ExamSectionSummary {
+  id: number;
+  name: string;
+  startNumber: number;
+  endNumber: number;
+  isOpen: boolean;
+  deadlineAt: string | null;
+  questionCount: number;
+  submittedCount: number;
+  totalStudents: number;
+  submissionRate: number;
+  avgRate: number | null;
+  missingStudents: { id: number; name: string }[];
+}
+
 export interface ExamSummary {
   id: number;
   title: string;
@@ -37,6 +52,8 @@ export interface ExamSummary {
   status: string;
   /** 아직 제출하지 않은 대상 학생 (선생님 화면 전용) */
   missingStudents: { id: number; name: string }[];
+  sections: ExamSectionSummary[];
+  avgRate: number | null;
 }
 
 export interface PendingAnswer {
@@ -54,6 +71,7 @@ export interface SubmissionSummary {
   id: number;
   examId: number;
   examTitle: string;
+  sectionName: string;
   studentId: number;
   studentName: string;
   score: number;
@@ -93,6 +111,7 @@ export type ParentStudentSummary = Omit<StudentSummary, "loginId" | "hasPassword
 export interface ParentSubmission {
   id: number;
   examTitle: string;
+  sectionName: string;
   score: number;
   maxScore: number;
   needsReview: boolean;
@@ -101,6 +120,9 @@ export interface ParentSubmission {
 
 export interface ParentOpenExam {
   id: number;
+  examId: number;
+  sectionId: number | null;
+  sectionName: string;
   title: string;
   school: string;
   deadlineAt: string | null;
@@ -139,6 +161,27 @@ export interface StudentSubmissionDetail {
   needsReview: boolean;
 }
 
+export interface StudentExamSection {
+  id: number;
+  name: string;
+  startNumber: number;
+  endNumber: number;
+  isOpen: boolean;
+  deadlineAt: string | null;
+  closedReason: string;
+  questions: StudentExamQuestion[];
+  submission: {
+    score: number;
+    maxScore: number;
+    needsReview: boolean;
+    submittedAt: string;
+    editable: boolean;
+    editBlockedReason: string;
+    answers: Record<string, string>;
+    details: StudentSubmissionDetail[];
+  } | null;
+}
+
 export interface StudentExam {
   id: number;
   title: string;
@@ -147,6 +190,8 @@ export interface StudentExam {
   deadlineAt: string | null;
   questions: StudentExamQuestion[];
   alreadySubmitted: boolean;
+  /** DAY 섹션. 비어 있으면 회차 전체를 한 번에 제출하는 기존 방식 */
+  sections: StudentExamSection[];
   submission: {
     score: number;
     maxScore: number;

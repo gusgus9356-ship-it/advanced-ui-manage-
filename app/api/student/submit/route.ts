@@ -2,6 +2,13 @@ import { NextResponse } from "next/server";
 import { studentSessionId } from "@/lib/server/auth";
 import { gradeSubmission, normalizeTextAnswer } from "@/lib/server/grading";
 import { jsonError, readJson } from "@/lib/server/http";
+import {
+  questionsInSection,
+  schoolMatches,
+  sectionClosedReason,
+  sectionState,
+  selectSections,
+} from "@/lib/server/sections";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 import { notifyTelegramSubmission } from "@/lib/server/telegram";
 
@@ -10,7 +17,7 @@ export const dynamic = "force-dynamic";
 /**
  * 답안 제출: 서버에서 채점해 submissions/submission_answers/
  * assessments/wrong_answers에 저장한다 (Streamlit submit_and_record와 동일).
- * body: { examId, answers: { [questionId]: string } }
+ * body: { examId, sectionId?, answers: { [questionId]: string } }
  */
 export async function POST(request: Request) {
   if (!isLiveConfigured()) return jsonError("샘플 모드에서는 제출을 저장할 수 없습니다.");
@@ -22,27 +29,72 @@ export async function POST(request: Request) {
   if (!examId) return jsonError("examId가 필요합니다.");
 
   const db = getServiceClient();
-  const { data: exam } = await db.from("exams").select("id,title,is_open").eq("id", examId).maybeSingle();
+  const [{ data: exam }, { data: student }] = await Promise.all([
+    db.from("exams").select("id,title,school,is_open").eq("id", examId).maybeSingle(),
+    db.from("students").select("id,school").eq("id", studentId).maybeSingle(),
+  ]);
   if (!exam) return jsonError("회차를 찾을 수 없습니다.", 404);
+  if (!student) return jsonError("학생 정보를 찾을 수 없습니다.", 404);
+  if (!schoolMatches(String(exam.school || ""), String(student.school || ""))) {
+    return jsonError("이 회차는 다른 학교 학생 대상이에요.", 403);
+  }
   if (!exam.is_open) return jsonError("마감된 회차입니다.", 409);
 
-  // 본인 기존 제출이 있으면 재제출로 처리한다(기록을 새로 쌓지 않고 갱신).
-  const { data: existingRows } = await db
+  const { sections } = await selectSections(db, [examId]).catch(() => ({
+    sections: [],
+    available: false,
+  }));
+  const requestedSectionId = Number(body.sectionId ?? 0) || null;
+  const section = sections.length
+    ? sections.find((item) => item.id === requestedSectionId)
+    : undefined;
+  if (sections.length > 0 && !section) {
+    return jsonError("DAY 섹션을 선택해서 제출해주세요.", 400);
+  }
+  if (section) {
+    const state = sectionState(section, Boolean(exam.is_open));
+    if (state !== "open") return jsonError(sectionClosedReason(state, section.name), 409);
+  }
+
+  // 본인 기존 제출이 있으면 재제출로 처리한다. 섹션 회차는 같은 DAY 제출만 갱신한다.
+  let existingQuery = db
     .from("submissions")
-    .select("id,assessment_id")
+    .select("id,assessment_id,section_id")
     .eq("exam_id", examId)
     .eq("student_id", studentId)
     .order("submitted_at", { ascending: false });
-  const existing = existingRows?.[0] ?? null;
+  if (section) existingQuery = existingQuery.eq("section_id", section.id);
+  let existingResult = await existingQuery;
+  if (existingResult.error && existingResult.error.message.includes("section_id")) {
+    existingResult = (await db
+      .from("submissions")
+      .select("id,assessment_id")
+      .eq("exam_id", examId)
+      .eq("student_id", studentId)
+      .order("submitted_at", { ascending: false })) as typeof existingResult;
+  }
+  const existingRows = (existingResult.data ?? []).filter((row) =>
+    section
+      ? Number((row as { section_id?: number | null }).section_id) === section.id
+      : !(row as { section_id?: number | null }).section_id,
+  );
+  const existing = existingRows[0] ?? null;
 
-  const { data: questions, error: qError } = await db
+  const { data: allQuestions, error: qError } = await db
     .from("exam_questions")
-    .select("id,label,kind,answer,qtype,points")
+    .select("id,number,label,kind,answer,qtype,points")
     .eq("exam_id", examId)
     .order("number", { ascending: true });
-  if (qError || !questions || questions.length === 0) {
+  if (qError || !allQuestions || allQuestions.length === 0) {
     return jsonError("문항을 불러오지 못했습니다.", 500);
   }
+  const questions = section
+    ? questionsInSection(
+        allQuestions.map((q) => ({ ...q, number: Number(q.number) })),
+        section,
+      )
+    : allQuestions;
+  if (questions.length === 0) return jsonError("섹션 문항을 불러오지 못했습니다.", 500);
 
   const answers: Record<number, string> = {};
   for (const [key, value] of Object.entries(rawAnswers)) {
@@ -113,7 +165,7 @@ export async function POST(request: Request) {
       .from("assessments")
       .insert({
         student_id: studentId,
-        title: String(exam.title),
+        title: section ? `${String(exam.title)} ${section.name}` : String(exam.title),
         kind: "시험",
         score: graded.score,
         max_score: graded.maxScore,
@@ -123,16 +175,18 @@ export async function POST(request: Request) {
       .single();
     if (aError || !assessment) return jsonError(`기록 저장 실패: ${aError?.message ?? ""}`, 500);
     assessmentId = Number(assessment.id);
+    const submissionRow: Record<string, unknown> = {
+      exam_id: examId,
+      student_id: studentId,
+      score: graded.score,
+      max_score: graded.maxScore,
+      needs_review: graded.needsReview,
+      assessment_id: assessmentId,
+    };
+    if (section) submissionRow.section_id = section.id;
     const { data: inserted, error: sError } = await db
       .from("submissions")
-      .insert({
-        exam_id: examId,
-        student_id: studentId,
-        score: graded.score,
-        max_score: graded.maxScore,
-        needs_review: graded.needsReview,
-        assessment_id: assessmentId,
-      })
+      .insert(submissionRow)
       .select("id,submitted_at")
       .single();
     if (sError || !inserted) return jsonError(`제출 저장 실패: ${sError?.message ?? ""}`, 500);
@@ -174,7 +228,7 @@ export async function POST(request: Request) {
   const telegram = await notifyTelegramSubmission({
     db,
     studentId,
-    examTitle: String(exam.title),
+    examTitle: section ? `${String(exam.title)} ${section.name}` : String(exam.title),
     score: graded.score,
     maxScore: graded.maxScore,
     needsReview: graded.needsReview,
@@ -189,6 +243,8 @@ export async function POST(request: Request) {
     maxScore: graded.maxScore,
     needsReview: graded.needsReview,
     isResubmit: Boolean(existing),
+    sectionId: section?.id ?? null,
+    sectionName: section?.name ?? "",
     telegramNotified: telegram.ok,
     details: graded.details.map((d) => ({
       label: d.label,

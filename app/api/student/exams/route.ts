@@ -2,6 +2,14 @@ import { NextResponse } from "next/server";
 import { studentSessionId } from "@/lib/server/auth";
 import { normalizeTextAnswer, objectiveAnswerCount } from "@/lib/server/grading";
 import { jsonError } from "@/lib/server/http";
+import {
+  questionsInSection,
+  schoolMatches,
+  sectionClosedReason,
+  sectionState,
+  selectSections,
+  type ExamSectionRow,
+} from "@/lib/server/sections";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 
 export const dynamic = "force-dynamic";
@@ -33,29 +41,65 @@ export async function GET() {
       .order("created_at", { ascending: false }) as typeof examsQuery;
   }
   const { data: exams, error } = examsQuery;
-  const [{ data: submissions }] = await Promise.all([
-    db
+  let submissionsQuery = await db
+    .from("submissions")
+    .select("id,exam_id,score,max_score,needs_review,submitted_at,section_id")
+    .eq("student_id", studentId)
+    .order("submitted_at", { ascending: false });
+  if (submissionsQuery.error && submissionsQuery.error.message.includes("section_id")) {
+    submissionsQuery = (await db
       .from("submissions")
       .select("id,exam_id,score,max_score,needs_review,submitted_at")
       .eq("student_id", studentId)
-      .order("submitted_at", { ascending: false }),
-  ]);
+      .order("submitted_at", { ascending: false })) as typeof submissionsQuery;
+  }
+  const submissions = submissionsQuery.data;
   if (error) return jsonError(`회차 조회 실패: ${error.message}`, 500);
 
-  // 같은 회차 제출이 여러 개면 최신 것만 기준으로 삼는다
-  const submissionByExam = new Map<number, Record<string, unknown>>();
-  for (const sub of submissions ?? []) {
-    const examId = Number(sub.exam_id);
-    if (!submissionByExam.has(examId)) submissionByExam.set(examId, sub as Record<string, unknown>);
+  const { sections: allSections } = await selectSections(db).catch(() => ({
+    sections: [] as ExamSectionRow[],
+    available: false,
+  }));
+  const sectionsByExam = new Map<number, ExamSectionRow[]>();
+  for (const section of allSections) {
+    sectionsByExam.set(section.examId, [...(sectionsByExam.get(section.examId) ?? []), section]);
   }
 
-  const visible = (exams ?? []).filter(
-    (e) =>
-      (e.is_open || submissionByExam.has(Number(e.id))) &&
-      (!e.school || !student.school || String(e.school) === String(student.school) || submissionByExam.has(Number(e.id))),
-  );
+  // 섹션 없는 회차 제출과 섹션 제출을 따로 기준으로 삼는다.
+  const submissionByExam = new Map<number, Record<string, unknown>>();
+  const submissionBySection = new Map<number, Record<string, unknown>>();
+  const submittedExamIds = new Set<number>();
+  for (const sub of submissions ?? []) {
+    const examId = Number(sub.exam_id);
+    submittedExamIds.add(examId);
+    const sectionId = (sub as { section_id?: number | null }).section_id;
+    if (sectionId) {
+      if (!submissionBySection.has(Number(sectionId))) {
+        submissionBySection.set(Number(sectionId), sub as Record<string, unknown>);
+      }
+    } else if (!submissionByExam.has(examId)) {
+      submissionByExam.set(examId, sub as Record<string, unknown>);
+    }
+  }
+
+  const visible = (exams ?? []).filter((e) => {
+    const examSections = sectionsByExam.get(Number(e.id)) ?? [];
+    const hasOpenSection = examSections.some(
+      (section) => sectionState(section, Boolean(e.is_open)) === "open",
+    );
+    const visibleState =
+      examSections.length > 0
+        ? Boolean(e.is_open) || submittedExamIds.has(Number(e.id))
+        : Boolean(e.is_open) || submissionByExam.has(Number(e.id));
+    return (
+      visibleState &&
+      (schoolMatches(String(e.school || ""), String(student.school || "")) ||
+        submittedExamIds.has(Number(e.id))) &&
+      (examSections.length === 0 || hasOpenSection || submittedExamIds.has(Number(e.id)) || Boolean(e.is_open))
+    );
+  });
   const examIds = visible.map((e) => e.id);
-  const submissionIds = Array.from(submissionByExam.values()).map((s) => Number(s.id));
+  const submissionIds = (submissions ?? []).map((s) => Number(s.id));
   const [{ data: questions }, { data: myAnswers }] = await Promise.all([
     examIds.length
       ? db
@@ -93,6 +137,84 @@ export async function GET() {
         return normalizeTextAnswer(String(a.answer ?? "")) !== normalizeTextAnswer(String(q.answer ?? ""));
       });
       const editable = Boolean(sub) && Boolean(e.is_open) && !teacherConfirmed;
+      const examSections = sectionsByExam.get(Number(e.id)) ?? [];
+      const publicQuestion = (q: Record<string, unknown>) => ({
+        id: Number(q.id),
+        number: Number(q.number),
+        label: String(q.label),
+        kind: String(q.kind),
+        qtype: String(q.qtype || "기타"),
+        points: Number(q.points),
+        answerCount: String(q.kind) === "객관식" ? objectiveAnswerCount(String(q.answer ?? "")) : 0,
+      });
+      const submissionView = (
+        row: Record<string, unknown> | undefined,
+        scopedQuestions: Record<string, unknown>[],
+        canEdit: boolean,
+        blockedReason: string,
+      ) => {
+        if (!row) return null;
+        const rowAnswers = answersBySubmission.get(Number(row.id)) ?? [];
+        const byQuestion = new Map(rowAnswers.map((a) => [Number(a.question_id), a]));
+        return {
+          score: Number(row.score),
+          maxScore: Number(row.max_score),
+          needsReview: Boolean(row.needs_review),
+          submittedAt: String(row.submitted_at ?? ""),
+          editable: canEdit,
+          editBlockedReason: canEdit ? "" : blockedReason,
+          answers: Object.fromEntries(rowAnswers.map((a) => [String(a.question_id), String(a.answer ?? "")])),
+          details: scopedQuestions.map((q) => {
+            const a = byQuestion.get(Number(q.id));
+            return {
+              questionId: Number(q.id),
+              label: String(q.label),
+              kind: String(q.kind),
+              qtype: String(q.qtype || "기타"),
+              myAnswer: String(a?.answer ?? ""),
+              isCorrect: Boolean(a?.is_correct),
+              earned: Number(a?.earned ?? 0),
+              points: Number(q.points),
+              needsReview: Boolean(a?.needs_review),
+            };
+          }),
+        };
+      };
+      const sectionViews = examSections.map((section) => {
+        const scoped = questionsInSection(
+          examQuestions.map((q) => ({ ...(q as unknown as Record<string, unknown>), number: Number(q.number) })),
+          section,
+        ) as Record<string, unknown>[];
+        const row = submissionBySection.get(section.id);
+        const rowAnswers = row ? answersBySubmission.get(Number(row.id)) ?? [] : [];
+        const byQuestion = new Map(rowAnswers.map((a) => [Number(a.question_id), a]));
+        const confirmed = scoped.some((q) => {
+          if (String(q.kind) === "객관식") return false;
+          const a = byQuestion.get(Number(q.id));
+          if (!a || a.needs_review) return false;
+          return normalizeTextAnswer(String(a.answer ?? "")) !== normalizeTextAnswer(String(q.answer ?? ""));
+        });
+        const state = sectionState(section, Boolean(e.is_open));
+        const canEdit = state === "open" && !confirmed;
+        return {
+          id: section.id,
+          name: section.name,
+          startNumber: section.startNumber,
+          endNumber: section.endNumber,
+          isOpen: state === "open",
+          deadlineAt: section.deadlineAt,
+          closedReason: sectionClosedReason(state, section.name),
+          questions: scoped.map(publicQuestion),
+          submission: submissionView(
+            row,
+            scoped,
+            canEdit,
+            confirmed
+              ? "선생님이 서술형 채점을 확정해서 답을 수정할 수 없어요."
+              : sectionClosedReason(state, section.name),
+          ),
+        };
+      });
       return {
         id: Number(e.id),
         title: String(e.title),
@@ -101,17 +223,9 @@ export async function GET() {
         deadlineAt: (e as { deadline_at?: string | null }).deadline_at
           ? String((e as { deadline_at?: string | null }).deadline_at)
           : null,
-        alreadySubmitted: Boolean(sub),
-        questions: examQuestions.map((q) => ({
-          id: Number(q.id),
-          number: Number(q.number),
-          label: String(q.label),
-          kind: String(q.kind),
-          qtype: String(q.qtype || "기타"),
-          points: Number(q.points),
-          // 정답 값은 내려보내지 않고, 복수 선택 문항에서 골라야 하는 개수만 알린다.
-          answerCount: String(q.kind) === "객관식" ? objectiveAnswerCount(String(q.answer ?? "")) : 0,
-        })),
+        alreadySubmitted: Boolean(sub) || sectionViews.some((section) => section.submission),
+        questions: examQuestions.map((q) => publicQuestion(q as Record<string, unknown>)),
+        sections: sectionViews,
         submission: sub
           ? {
               score: Number(sub.score),
