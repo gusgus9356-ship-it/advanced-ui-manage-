@@ -5,7 +5,7 @@ import {
   students as sampleStudents,
 } from "@/lib/data";
 import type { DashboardData, ParentOpenExam, ParentSubmission, ParentViewData, StudentSummary } from "@/lib/types";
-import { predictScore, typeAccuracy } from "./analytics";
+import { isTrainingRecord, predictScore, selectParentHomework, typeAccuracy } from "./analytics";
 import {
   buildEngramSequence,
   engramProgress,
@@ -43,6 +43,9 @@ export function sampleDashboard(): DashboardData {
       grade: s.grade,
       loginId: s.loginId,
       engramProgress: null,
+      engramAccuracy: null,
+      engramAssessmentCount: 0,
+      engramTypes: [],
       accuracy: s.accuracy,
       trend: s.trend,
       predicted: s.predicted,
@@ -159,12 +162,12 @@ async function selectSubmissions(): Promise<Row[]> {
   try {
     return await selectAll(
       "submissions",
-      "id,exam_id,student_id,score,max_score,needs_review,submitted_at,section_id",
+      "id,exam_id,student_id,score,max_score,needs_review,submitted_at,section_id,assessment_id",
       { column: "submitted_at", ascending: false },
     );
   } catch (err) {
     if (err instanceof Error && err.message.includes("section_id")) {
-      return selectAll("submissions", "id,exam_id,student_id,score,max_score,needs_review,submitted_at", {
+      return selectAll("submissions", "id,exam_id,student_id,score,max_score,needs_review,submitted_at,assessment_id", {
         column: "submitted_at",
         ascending: false,
       });
@@ -176,8 +179,8 @@ async function selectSubmissions(): Promise<Row[]> {
 export async function liveDashboard(): Promise<DashboardData> {
   const [students, assessments, wrongs, exams, questions, submissions, subAnswers, analyses] = await Promise.all([
     selectStudents(),
-    selectAll("assessments", "id,student_id,title,score,max_score,taken_at", { column: "taken_at", ascending: true }),
-    selectAll("wrong_answers", "id,student_id,qtype,topic,count,note,created_at", { column: "created_at", ascending: false }),
+    selectAll("assessments", "id,student_id,title,kind,score,max_score,taken_at", { column: "taken_at", ascending: true }),
+    selectAll("wrong_answers", "id,student_id,assessment_id,qtype,topic,count,note,created_at", { column: "created_at", ascending: false }),
     selectExams(),
     selectExamQuestions(),
     selectSubmissions(),
@@ -206,15 +209,40 @@ export async function liveDashboard(): Promise<DashboardData> {
     submittedSectionsByStudent.set(Number(sub.student_id), set);
   }
 
+  const examById = new Map(exams.map((e) => [Number(e.id), e]));
+  const examByAssessmentId = new Map<number, Row>();
+  for (const sub of submissions) {
+    if (!sub.assessment_id) continue;
+    const exam = examById.get(Number(sub.exam_id));
+    if (exam) examByAssessmentId.set(Number(sub.assessment_id), exam);
+  }
+  const assessmentIsTraining = (a: Row) => {
+    const exam = examByAssessmentId.get(Number(a.id));
+    return isTrainingRecord({
+      title: String(exam?.title ?? a.title ?? ""),
+      school: String(exam?.school ?? ""),
+      kind: String(a.kind ?? ""),
+    });
+  };
+  const assessmentById = new Map(assessments.map((a) => [Number(a.id), a]));
+
   const byStudent = new Map<number, Row[]>();
+  const trainingByStudent = new Map<number, Row[]>();
   for (const a of assessments) {
-    const list = byStudent.get(Number(a.student_id)) ?? [];
+    const target = assessmentIsTraining(a) ? trainingByStudent : byStudent;
+    const list = target.get(Number(a.student_id)) ?? [];
     list.push(a);
-    byStudent.set(Number(a.student_id), list);
+    target.set(Number(a.student_id), list);
   }
   const wrongByStudent = new Map<number, Record<string, number>>();
   const recentWrongByStudent = new Map<number, StudentSummary["recentWrongs"]>();
   for (const w of wrongs) {
+    const assessment = w.assessment_id ? assessmentById.get(Number(w.assessment_id)) : undefined;
+    if (
+      assessment
+        ? assessmentIsTraining(assessment)
+        : isTrainingRecord({ title: String(w.topic ?? "") })
+    ) continue;
     const sid = Number(w.student_id);
     const map = wrongByStudent.get(sid) ?? {};
     map[String(w.qtype)] = (map[String(w.qtype)] ?? 0) + Number(w.count || 1);
@@ -231,33 +259,48 @@ export async function liveDashboard(): Promise<DashboardData> {
     recentWrongByStudent.set(sid, recent);
   }
 
-
-  // 유형별 실제 정답률: 제출 답안의 획득/배점을 학생별로 모은다.
+  // 유형별 실제 정답률도 내신과 ENGRAM·훈련을 분리한다.
   const questionInfoById = new Map(questions.map((q) => [Number(q.id), q]));
-  const studentBySubmission = new Map(submissions.map((sub) => [Number(sub.id), Number(sub.student_id)]));
+  const submissionById = new Map(submissions.map((sub) => [Number(sub.id), sub]));
   const typeRowsByStudent = new Map<number, { qtype: string; earned: number; points: number }[]>();
+  const trainingTypeRowsByStudent = new Map<number, { qtype: string; earned: number; points: number }[]>();
   for (const a of subAnswers) {
-    const sid = studentBySubmission.get(Number(a.submission_id));
+    const sub = submissionById.get(Number(a.submission_id));
     const q = questionInfoById.get(Number(a.question_id));
-    if (!sid || !q) continue;
-    const list = typeRowsByStudent.get(sid) ?? [];
+    if (!sub || !q) continue;
+    const sid = Number(sub.student_id);
+    const exam = examById.get(Number(sub.exam_id));
+    const target = isTrainingRecord({
+      title: String(exam?.title ?? ""),
+      school: String(exam?.school ?? ""),
+    })
+      ? trainingTypeRowsByStudent
+      : typeRowsByStudent;
+    const list = target.get(sid) ?? [];
     list.push({
       qtype: String(q.qtype || "기타"),
       earned: Number(a.earned ?? 0),
       points: Number(q.points ?? 0),
     });
-    typeRowsByStudent.set(sid, list);
+    target.set(sid, list);
   }
 
   const summaries: StudentSummary[] = students.map((s, i) => {
     const id = Number(s.id);
     const records = byStudent.get(id) ?? [];
     const pcts = records.map((a) => pct(Number(a.score), Number(a.max_score)));
+    const trainingPcts = (trainingByStudent.get(id) ?? []).map((a) =>
+      pct(Number(a.score), Number(a.max_score)),
+    );
     const avg = pcts.length ? Math.round((pcts.reduce((a, b) => a + b, 0) / pcts.length) * 10) / 10 : null;
+    const trainingAvg = trainingPcts.length
+      ? Math.round((trainingPcts.reduce((a, b) => a + b, 0) / trainingPcts.length) * 10) / 10
+      : null;
     const trend = pcts.length >= 2 ? Math.round((pcts[pcts.length - 1] - pcts[pcts.length - 2]) * 10) / 10 : null;
     const wrongBy = wrongByStudent.get(id) ?? {};
     const wrongTotal = Object.values(wrongBy).reduce((a, b) => a + b, 0);
     const actualTypes = typeAccuracy(typeRowsByStudent.get(id) ?? []);
+    const trainingTypes = typeAccuracy(trainingTypeRowsByStudent.get(id) ?? []);
     const { predicted, range, simulation } = predictScore(pcts, actualTypes);
     const weakFromTypes = actualTypes.filter((t) => t.count >= 2).slice(0, 2).map((t) => t.label);
     const weak = weakFromTypes.length > 0
@@ -270,6 +313,9 @@ export async function liveDashboard(): Promise<DashboardData> {
       grade: String(s.grade || ""),
       loginId: String(s.login_id || ""),
       engramProgress: engramProgress(engramSteps, submittedSectionsByStudent.get(id) ?? new Set()),
+      engramAccuracy: trainingAvg === null ? null : Math.round(trainingAvg),
+      engramAssessmentCount: trainingPcts.length,
+      engramTypes: trainingTypes.map((t) => ({ label: t.label, value: Math.round(t.value), count: t.count })),
       accuracy: avg === null ? null : Math.round(avg),
       trend,
       predicted,
@@ -370,7 +416,7 @@ export async function liveDashboard(): Promise<DashboardData> {
         title: String(e.title),
         school,
         isOpen: Boolean(e.is_open),
-        deadlineAt: e.deadline_at ? String(e.deadline_at) : null,
+        deadlineAt: engramUnit(String(e.title)) !== null ? null : e.deadline_at ? String(e.deadline_at) : null,
         questionCount: questionCountByExam.get(Number(e.id)) ?? 0,
         submittedCount: completed.size,
         totalStudents: targets.length,
@@ -386,7 +432,7 @@ export async function liveDashboard(): Promise<DashboardData> {
             startNumber: section.startNumber,
             endNumber: section.endNumber,
             isOpen: section.isOpen,
-            deadlineAt: section.deadlineAt,
+            deadlineAt: engramUnit(String(e.title)) !== null ? null : section.deadlineAt,
             questionCount: Math.max(0, section.endNumber - section.startNumber + 1),
             submittedCount: stat?.submittedCount ?? 0,
             totalStudents: stat?.totalStudents ?? targets.length,
@@ -456,13 +502,19 @@ export function parentReport(data: DashboardData, studentId: number): string {
     );
   }
   if (student.accuracy !== null) {
-    lines.push(`누적 평균 정답률 ${student.accuracy}% (기록 ${student.assessmentCount}건)`);
+    lines.push(`학교 내신 평균 정답률 ${student.accuracy}% (기록 ${student.assessmentCount}건)`);
   }
   if (student.weak.length > 0) {
     lines.push(`취약 유형: ${student.weak.join(", ")}`);
   }
   if (student.predicted !== null && student.range) {
-    lines.push(`예상 내신 점수: ${student.predicted}점 (최근 기록 기준 예상 범위 ${student.range[0]}~${student.range[1]}점)`);
+    lines.push(`예상 내신 점수: ${student.predicted}점 (학교 내신 기록 기준 예상 범위 ${student.range[0]}~${student.range[1]}점)`);
+  }
+  if (student.engramProgress) {
+    lines.push(
+      `ENGRAM 진도: ${student.engramProgress.completed}/${student.engramProgress.total} · 현재 ${student.engramProgress.currentLabel}` +
+        (student.engramAccuracy !== null ? ` · ENGRAM 정답률 ${student.engramAccuracy}%` : ""),
+    );
   }
   // 정답이 섞일 수 있는 오답 분석 원문은 학부모 리포트에 포함하지 않는다.
   lines.push("", "다음 수업에서는 취약 유형 중심으로 보강하겠습니다.");
@@ -547,9 +599,9 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
     const currentEngramStep = parentEngramSteps.find(
       (step) => parentAccess.get(step.section.id)?.isCurrent && step.examIsOpen && step.section.isOpen,
     );
-    openExams = examRows
+    const homeworkCandidates = examRows
       .filter((e) => Boolean(e.is_open) && schoolMatches(String(e.school || ""), student.school))
-      .flatMap<ParentOpenExam>((e) => {
+      .flatMap<ParentOpenExam & { isCurrentSequential?: boolean }>((e) => {
         const examSections = sectionsByParentExam.get(Number(e.id)) ?? [];
         if (engramUnit(String(e.title)) !== null) {
           // ENGRAM은 순차 순서의 현재 DAY 하나만 숙제로 보여준다.
@@ -562,9 +614,11 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
             sectionName: section.name,
             title: currentEngramStep.label,
             school: String(e.school || ""),
-            deadlineAt: section.deadlineAt,
+            // ENGRAM은 마감일 대신 순차 진도로 관리한다.
+            deadlineAt: null,
             submitted: false,
             submittedAt: null,
+            isCurrentSequential: true,
           }];
         }
         if (examSections.length === 0) {
@@ -594,8 +648,12 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
             submittedAt: submittedAtBySection.get(section.id) ?? null,
           }));
       });
+    // 학부모 화면에는 지금 할 숙제 하나만 올린다. 잠긴 DAY와 다음 차례는 미제출로 세지 않는다.
+    openExams = selectParentHomework(homeworkCandidates).map(
+      ({ isCurrentSequential: _isCurrentSequential, ...homework }) => homework,
+    );
   } else {
-    openExams = data.exams
+    openExams = selectParentHomework(data.exams
       .filter((e) => e.isOpen && (!e.school || !student.school || e.school === student.school))
       .map((e, i) => ({
         id: e.id,
@@ -607,7 +665,7 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
         deadlineAt: e.deadlineAt,
         submitted: i > 0,
         submittedAt: i > 0 ? new Date(Date.now() - i * 3600 * 1000).toISOString() : null,
-      }));
+      })));
     submissions = student.rounds
       .map((score, i) => ({
         id: i + 1,

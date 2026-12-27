@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { studentSessionId } from "@/lib/server/auth";
+import { isTrainingRecord } from "@/lib/server/analytics";
 import { gradeSubmission, normalizeTextAnswer } from "@/lib/server/grading";
 import { jsonError, readJson } from "@/lib/server/http";
 import {
@@ -56,7 +57,10 @@ export async function POST(request: Request) {
     return jsonError("DAY 섹션을 선택해서 제출해주세요.", 400);
   }
   if (section) {
-    const state = sectionState(section, Boolean(exam.is_open));
+    const state = sectionState(
+      engramUnit(String(exam.title)) !== null ? { ...section, deadlineAt: null } : section,
+      Boolean(exam.is_open),
+    );
     if (state !== "open") return jsonError(sectionClosedReason(state, section.name), 409);
     if (engramUnit(String(exam.title)) !== null) {
       const [{ data: allExams }, { sections: allSections }, { data: mySubmissions }] = await Promise.all([
@@ -158,6 +162,9 @@ export async function POST(request: Request) {
   }
 
   const today = new Date().toISOString().slice(0, 10);
+  const assessmentKind = isTrainingRecord({ title: String(exam.title), school: String(exam.school || "") })
+    ? "유형훈련"
+    : "내신";
   let assessmentId: number;
   let submission: { id: number; submitted_at: string | null };
   if (existing) {
@@ -169,7 +176,7 @@ export async function POST(request: Request) {
     if (assessmentId) {
       await db
         .from("assessments")
-        .update({ score: graded.score, max_score: graded.maxScore, taken_at: today })
+        .update({ score: graded.score, max_score: graded.maxScore, taken_at: today, kind: assessmentKind })
         .eq("id", assessmentId);
     }
     const { data: updated, error: uError } = await db
@@ -192,7 +199,7 @@ export async function POST(request: Request) {
       .insert({
         student_id: studentId,
         title: section ? `${String(exam.title)} ${section.name}` : String(exam.title),
-        kind: "시험",
+        kind: assessmentKind,
         score: graded.score,
         max_score: graded.maxScore,
         taken_at: today,

@@ -4,6 +4,56 @@
  * - 예상 점수: 최근 기록 가중 평균. 기록 2건 미만이면 표시하지 않는다(null).
  */
 
+/**
+ * 예상 내신 점수에서 제외할 훈련·모의 기록인지 판정한다.
+ * ENGRAM, 방학 공통(전체 학교), 유형훈련, 모의고사는 내신 예측과 섞지 않는다.
+ */
+export function isTrainingRecord(input: {
+  title?: string | null;
+  school?: string | null;
+  kind?: string | null;
+}): boolean {
+  const title = String(input.title ?? "").trim();
+  const school = String(input.school ?? "").trim();
+  const kind = String(input.kind ?? "").trim();
+  if (/^ENGRAM\b/i.test(title)) return true;
+  if (school === "전체 학교" || school === "전체") return true;
+  if (/방학|유형\s*훈련|공통\s*모의|모의고사|실전\s*모의/.test(`${title} ${kind}`)) return true;
+  return false;
+}
+
+export interface ParentHomeworkCandidate {
+  title: string;
+  deadlineAt: string | null;
+  submitted: boolean;
+  submittedAt: string | null;
+  isCurrentSequential?: boolean;
+}
+
+/**
+ * 학부모 숙제는 한 번에 하나만 보여준다.
+ * 순차 훈련의 현재 DAY가 있으면 그것만, 없으면 가장 먼저 해야 할 미제출 하나만 고른다.
+ * ENGRAM 마감은 순차 진도가 대신하므로 표시하지 않는다.
+ */
+export function selectParentHomework<T extends ParentHomeworkCandidate>(candidates: T[]): T[] {
+  const normalize = (item: T): T =>
+    /^ENGRAM\b/i.test(item.title) ? { ...item, deadlineAt: null } : item;
+  const current = candidates.find((item) => item.isCurrentSequential && !item.submitted);
+  if (current) return [normalize(current)];
+  const pending = candidates
+    .filter((item) => !item.submitted)
+    .sort((a, b) => {
+      const ta = a.deadlineAt ? new Date(a.deadlineAt).getTime() : Number.POSITIVE_INFINITY;
+      const tb = b.deadlineAt ? new Date(b.deadlineAt).getTime() : Number.POSITIVE_INFINITY;
+      return ta - tb;
+    });
+  if (pending[0]) return [normalize(pending[0])];
+  const latestSubmitted = candidates
+    .filter((item) => item.submitted)
+    .sort((a, b) => String(b.submittedAt ?? "").localeCompare(String(a.submittedAt ?? "")))[0];
+  return latestSubmitted ? [normalize(latestSubmitted)] : [];
+}
+
 export interface TypeAccuracy {
   label: string;
   /** 획득 점수 / 배점 합계 (%) */

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { students as sampleStudents } from "@/lib/data";
 import { studentSessionId } from "@/lib/server/auth";
+import { isTrainingRecord } from "@/lib/server/analytics";
 import { jsonError } from "@/lib/server/http";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 import type { StudentStats } from "@/lib/types";
@@ -28,6 +29,8 @@ export async function GET() {
       wrongTypes,
       wrongTotal: s.wrongTotal,
       averageRate: s.accuracy,
+      trainingRounds: [],
+      trainingAverageRate: null,
     };
     return NextResponse.json({ ok: true, stats });
   }
@@ -39,15 +42,16 @@ export async function GET() {
   const [{ data: assessments, error: aError }, { data: wrongs, error: wError }] = await Promise.all([
     db
       .from("assessments")
-      .select("title,score,max_score,taken_at")
+      .select("id,title,kind,score,max_score,taken_at")
       .eq("student_id", studentId)
       .order("taken_at", { ascending: true }),
-    db.from("wrong_answers").select("qtype,count").eq("student_id", studentId),
+    db.from("wrong_answers").select("assessment_id,qtype,topic,count").eq("student_id", studentId),
   ]);
   if (aError) return jsonError(`기록 조회 실패: ${aError.message}`, 500);
   if (wError) return jsonError(`오답 조회 실패: ${wError.message}`, 500);
 
-  const rounds = (assessments ?? []).map((a) => {
+  const assessmentById = new Map((assessments ?? []).map((a) => [Number(a.id), a]));
+  const allRounds = (assessments ?? []).map((a) => {
     const score = Number(a.score);
     const maxScore = Number(a.max_score);
     return {
@@ -56,10 +60,19 @@ export async function GET() {
       score,
       maxScore,
       takenAt: String(a.taken_at ?? ""),
+      isTraining: isTrainingRecord({ title: String(a.title || ""), kind: String(a.kind || "") }),
     };
   });
+  const rounds = allRounds.filter((r) => !r.isTraining).map(({ isTraining: _isTraining, ...r }) => r);
+  const trainingRounds = allRounds.filter((r) => r.isTraining).map(({ isTraining: _isTraining, ...r }) => r);
   const byType = new Map<string, number>();
   for (const w of wrongs ?? []) {
+    const assessment = w.assessment_id ? assessmentById.get(Number(w.assessment_id)) : undefined;
+    if (
+      assessment
+        ? isTrainingRecord({ title: String(assessment.title || ""), kind: String(assessment.kind || "") })
+        : isTrainingRecord({ title: String(w.topic || "") })
+    ) continue;
     const label = String(w.qtype || "기타");
     byType.set(label, (byType.get(label) ?? 0) + Number(w.count || 1));
   }
@@ -73,6 +86,10 @@ export async function GET() {
     wrongTotal: wrongTypes.reduce((a, t) => a + t.count, 0),
     averageRate: rounds.length
       ? Math.round((rounds.reduce((a, r) => a + r.rate, 0) / rounds.length) * 10) / 10
+      : null,
+    trainingRounds,
+    trainingAverageRate: trainingRounds.length
+      ? Math.round((trainingRounds.reduce((a, r) => a + r.rate, 0) / trainingRounds.length) * 10) / 10
       : null,
   };
   return NextResponse.json({ ok: true, stats });

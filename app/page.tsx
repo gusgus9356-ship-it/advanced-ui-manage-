@@ -193,7 +193,7 @@ function StudentCard({ s, onOpen }: { s: StudentSummary; onOpen: () => void }) {
           <span className="school-chip" style={{ background: chip.bg, color: chip.fg }}>{s.school || "학교 미입력"}</span>
         </span>
         <span className="student-predicted">
-          <small>예상 점수</small>
+          <small>예상 내신</small>
           <b>{s.predicted === null ? "—" : `${s.predicted}점`}</b>
         </span>
       </span>
@@ -203,13 +203,13 @@ function StudentCard({ s, onOpen }: { s: StudentSummary; onOpen: () => void }) {
           : <span className="empty-note">오답 기록 없음</span>}
       </span>
       <span className="trend-head">
-        <span>정답률 추이</span>
+        <span>내신 정답률 추이</span>
         <b className={falling ? "down" : ""}>{s.accuracy === null ? "—" : `${s.accuracy}%`}</b>
       </span>
       <TrendChart data={s.spark} danger={s.care || falling} />
       {s.engramProgress && (
         <span className="meta" style={{ display: "block", marginTop: 8 }}>
-          ENGRAM {s.engramProgress.completed}/{s.engramProgress.total} · 현재 {s.engramProgress.currentLabel}
+          ENGRAM {s.engramProgress.completed}/{s.engramProgress.total} · 현재 {s.engramProgress.currentLabel}{s.engramAccuracy !== null ? ` · 정답률 ${s.engramAccuracy}%` : ""}
         </span>
       )}
     </button>
@@ -786,7 +786,7 @@ export default function Home() {
                     <div className="sub"><span className="up">{school === "전체" ? "3개 학교" : school}</span> 현재 관리 중</div>
                   </div>
                   <div className="card kpi">
-                    <div className="kpi-top"><small>평균 정답률</small><KpiMiniChart kind="line" values={roundAverages} /></div>
+                    <div className="kpi-top"><small>내신 평균 정답률</small><KpiMiniChart kind="line" values={roundAverages} /></div>
                     <b>{avgAccuracy === null ? "—" : `${avgAccuracy}%`}</b>
                     <div className="sub">{avgAccuracy === null ? "아직 기록 없음" : <>기록 있는 학생 <span className="up">{withAccuracy.length}명</span> 평균</>}</div>
                   </div>
@@ -796,7 +796,7 @@ export default function Home() {
                     <div className="sub">{filtered.length ? <>학생당 평균 <span className="down">{Math.round(wrongTotal / filtered.length)}개</span></> : "전체 누적"}</div>
                   </div>
                   <div className="card kpi">
-                    <div className="kpi-top"><small>예상 점수</small><KpiMiniChart kind="bars" values={withPredicted.map((st) => st.predicted ?? 0)} /></div>
+                    <div className="kpi-top"><small>예상 내신</small><KpiMiniChart kind="bars" values={withPredicted.map((st) => st.predicted ?? 0)} /></div>
                     <b>{avgPredicted === null ? "—" : `${avgPredicted}점`}</b>
                     <div className="sub">{avgPredicted === null ? "아직 기록 없음" : <>평균 예상 <span className="up">환산점수</span></>}</div>
                   </div>
@@ -821,7 +821,7 @@ export default function Home() {
                 <div className="page-head">
                   <div>
                     <h1 className="page-title">내신 점수 예측</h1>
-                    <p className="page-subtitle">학교별 예상 점수와 유형별 약점이에요.</p>
+                    <p className="page-subtitle">학교 내신 기록만으로 계산해요. ENGRAM·모의·공통훈련은 제외됩니다.</p>
                   </div>
                 </div>
                 <div className="head-row">
@@ -856,13 +856,13 @@ export default function Home() {
                                       <b style={{ color: s.predicted >= 80 ? "var(--green)" : s.predicted >= 70 ? "var(--amber)" : "var(--red)" }}>
                                         {s.predicted}<small>/100</small>
                                       </b>
-                                      <span>예상 범위 {s.range[0]}~{s.range[1]}점 · 기록 {s.assessmentCount}건 기준</span>
+                                      <span>예상 범위 {s.range[0]}~{s.range[1]}점 · 내신 기록 {s.assessmentCount}건 기준</span>
                                     </>
                                   )}
                                 </div>
                               </div>
                               {s.types.length === 0 ? (
-                                <p className="empty-note">유형별 기록이 아직 없어요.</p>
+                                <p className="empty-note">내신 유형별 기록이 아직 없어요.</p>
                               ) : (
                                 s.types.map((t) => (
                                   <div className="bar-row" key={t.label}>
@@ -1010,19 +1010,19 @@ export default function Home() {
                   </span>
                 </div>
                 <section className="kpi-row three">
-                  <div className="card kpi"><small>평균 정답률</small><b>{selected.accuracy === null ? "—" : `${selected.accuracy}%`}{selected.trend !== null && <span className={`trend ${selected.trend >= 0 ? "up" : "down"}`}>{selected.trend >= 0 ? "+" : ""}{selected.trend}%p</span>}</b><div className="sub">{selected.accuracy === null ? "아직 기록 없음" : "지난 회차 대비"}</div></div>
-                  <div className="card kpi"><small>완료 회차</small><b>{selected.assessmentCount}회</b><div className="sub">{selected.engramProgress ? `ENGRAM ${selected.engramProgress.completed}/${selected.engramProgress.total} · 현재 ${selected.engramProgress.currentLabel}` : "누적 기록"}</div></div>
+                  <div className="card kpi"><small>평균 내신 정답률</small><b>{selected.accuracy === null ? "—" : `${selected.accuracy}%`}{selected.trend !== null && <span className={`trend ${selected.trend >= 0 ? "up" : "down"}`}>{selected.trend >= 0 ? "+" : ""}{selected.trend}%p</span>}</b><div className="sub">{selected.accuracy === null ? "아직 기록 없음" : "지난 회차 대비"}</div></div>
+                  <div className="card kpi"><small>완료 내신 회차</small><b>{selected.assessmentCount}회</b><div className="sub">{selected.engramProgress ? `ENGRAM ${selected.engramProgress.completed}/${selected.engramProgress.total} · 현재 ${selected.engramProgress.currentLabel}${selected.engramAccuracy !== null ? ` · 정답률 ${selected.engramAccuracy}%` : ""}` : "누적 기록"}</div></div>
                   <div className="card kpi"><small>누적 오답</small><b>{selected.wrongTotal}문항</b><div className="sub">전체 누적</div></div>
                 </section>
                 <section className="chart-grid">
                   <div className="card chart-card">
-                    <h3>회차별 정답률 추이</h3>
+                    <h3>내신 회차별 정답률 추이</h3>
                     <LineChart data={selected.rounds} />
                   </div>
                   <div className="card chart-card">
-                    <h3>유형별 정답률 (실제 제출 기준)</h3>
+                    <h3>내신 유형별 정답률 (실제 제출 기준)</h3>
                     {selected.types.length === 0 ? (
-                      <p className="empty-note">유형별 기록이 아직 없어요.</p>
+                      <p className="empty-note">내신 유형별 기록이 아직 없어요.</p>
                     ) : (
                       selected.types.map((t) => (
                         <div className="type-bar" key={t.label}>
@@ -1033,7 +1033,7 @@ export default function Home() {
                       ))
                     )}
                     {selected.predicted === null && selected.assessmentCount > 0 && (
-                      <p className="empty-note">예상 점수는 기록이 2건 이상 쌓이면 표시돼요.</p>
+                      <p className="empty-note">예상 내신 점수는 학교 내신 기록이 2건 이상 쌓이면 표시돼요. ENGRAM은 제외됩니다.</p>
                     )}
                   </div>
                 </section>
@@ -3132,14 +3132,20 @@ function StudentMode({
             )}
             {stats && (
               <section className="card form-card" style={{ marginTop: 18 }}>
-                <h3>내 기록{stats.mode === "sample" ? " (샘플)" : ""}</h3>
+                <h3>내 내신 기록{stats.mode === "sample" ? " (샘플)" : ""}</h3>
                 {stats.rounds.length === 0 ? (
-                  <p className="empty-note">아직 제출한 회차가 없어요. 회차를 제출하면 점수 추이가 여기에 쌓여요.</p>
+                  <p className="empty-note">
+                    아직 제출한 내신 회차가 없어요.
+                    {stats.trainingRounds.length > 0
+                      ? ` ENGRAM·훈련 기록 ${stats.trainingRounds.length}건${stats.trainingAverageRate !== null ? ` · 정답률 ${stats.trainingAverageRate}%` : ""}은 내신 평균과 따로 관리해요.`
+                      : " 회차를 제출하면 점수 추이가 여기에 쌓여요."}
+                  </p>
                 ) : (
                   <>
                     <p className="meta">
-                      기록 {stats.rounds.length}건
+                      내신 기록 {stats.rounds.length}건
                       {stats.averageRate !== null ? ` · 평균 정답률 ${stats.averageRate}%` : ""}
+                      {stats.trainingRounds.length > 0 ? ` · ENGRAM·훈련 ${stats.trainingRounds.length}건${stats.trainingAverageRate !== null ? ` ${stats.trainingAverageRate}%` : ""} (내신 평균 제외)` : ""}
                       {stats.wrongTotal > 0 ? ` · 누적 오답 ${stats.wrongTotal}문항` : ""}
                     </p>
                     <LineChart data={stats.rounds.map((r) => r.rate)} />
@@ -3394,14 +3400,16 @@ function ParentMode({
                   {homework.length === 0
                     ? "진행 중인 숙제 없음"
                     : remaining > 0
-                      ? `아직 안 한 숙제 ${remaining}개`
+                      ? "지금 할 숙제 1개"
                       : "숙제를 다 했어요"}
                 </span>
               </div>
               <p className="meta homework-sub">
                 {homework.length === 0
                   ? "선생님이 새 회차를 열면 여기에 나타나요."
-                  : `진행 중인 숙제 ${homework.length}개 중 ${homework.length - remaining}개 제출했어요. 마감일은 다음 수업일 기준이에요.`}
+                  : remaining > 0
+                    ? "지금 차례인 숙제 하나만 보여줘요. 제출하면 다음 DAY가 올라와요."
+                    : "지금 차례인 숙제를 제출했어요."}
               </p>
               {homework.map((e) => {
                 const d = deadlineInfo(e.deadlineAt);
@@ -3415,7 +3423,7 @@ function ParentMode({
                       </div>
                     </div>
                     <span className={`homework-status ${e.submitted ? "done" : d?.overdue ? "overdue" : "todo"}`}>
-                      {e.submitted ? "제출 완료" : d?.overdue ? "아직 안 함 · 수업일 지남" : "아직 안 함"}
+                      {e.submitted ? "제출 완료" : "아직 안 함"}
                     </span>
                   </div>
                 );
@@ -3436,31 +3444,42 @@ function ParentMode({
               <span>{latest ? `${latest.examTitle} · 정답률 ${latestRate}%` : "아직 제출한 회차가 없어요"}</span>
             </div>
             <div className="banner-stat">
-              <small>평균 정답률</small>
+              <small>내신 평균 정답률</small>
               <b>{child.accuracy !== null ? `${child.accuracy}%` : "기록 없음"}</b>
               <span>
                 {child.trend !== null
                   ? `직전 회차 대비 ${child.trend > 0 ? "+" : ""}${child.trend}%p`
-                  : `기록 ${child.assessmentCount}건`}
+                  : `내신 기록 ${child.assessmentCount}건`}
               </span>
             </div>
             <div className="banner-stat">
               <small>예상 내신 점수</small>
               <b>{child.predicted !== null ? `${child.predicted}점` : "기록 없음"}</b>
-              <span>{child.range ? `예상 범위 ${child.range[0]}~${child.range[1]}점` : "기록이 쌓이면 계산돼요"}</span>
+              <span>{child.range ? `예상 범위 ${child.range[0]}~${child.range[1]}점 · 내신 기록 기준` : "내신 기록이 쌓이면 계산돼요"}</span>
             </div>
           </div>
         </section>
 
+        {child.engramProgress && (
+          <section className="card form-card">
+            <h3>ENGRAM 유형훈련</h3>
+            <p className="meta">
+              진도 {child.engramProgress.completed}/{child.engramProgress.total} · 현재 {child.engramProgress.currentLabel}
+              {child.engramAccuracy !== null ? ` · 정답률 ${child.engramAccuracy}%` : ""}
+              {" · 예상 내신 점수에는 반영되지 않아요."}
+            </p>
+          </section>
+        )}
+
         <div className="chart-grid">
           <section className="card chart-card">
-            <h3>정답률 추이</h3>
+            <h3>내신 정답률 추이</h3>
             <LineChart data={child.rounds} />
           </section>
           <section className="card chart-card">
-            <h3>유형별 약점</h3>
+            <h3>내신 유형별 약점</h3>
             {child.types.length === 0 ? (
-              <p className="empty-note">아직 오답 기록이 없어요.</p>
+              <p className="empty-note">아직 내신 오답 기록이 없어요.</p>
             ) : (
               <>
                 {child.types.map((t) => (
@@ -3477,7 +3496,7 @@ function ParentMode({
                     {child.weak.map((w, wi) => <span className={`chip ${wi === 0 ? "chip-strong" : "chip-mild"}`} key={w}>취약 · {w}</span>)}
                   </div>
                 )}
-                <p className="empty-note">누적 오답 {child.wrongTotal}문항 기준 추정이에요.</p>
+                <p className="empty-note">내신 누적 오답 {child.wrongTotal}문항 기준 추정이에요. ENGRAM은 제외됩니다.</p>
               </>
             )}
           </section>

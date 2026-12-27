@@ -94,7 +94,11 @@ export async function GET() {
   const visible = (exams ?? []).filter((e) => {
     const examSections = sectionsByExam.get(Number(e.id)) ?? [];
     const hasOpenSection = examSections.some(
-      (section) => sectionState(section, Boolean(e.is_open)) === "open",
+      (section) =>
+        sectionState(
+          engramUnit(String(e.title)) !== null ? { ...section, deadlineAt: null } : section,
+          Boolean(e.is_open),
+        ) === "open",
     );
     const visibleState =
       examSections.length > 0
@@ -212,7 +216,12 @@ export async function GET() {
         });
         const access = accessBySection.get(section.id);
         const sequentialLocked = Boolean(access?.locked);
-        const state = sequentialLocked ? "section-closed" : sectionState(section, Boolean(e.is_open));
+        const state = sequentialLocked
+          ? "section-closed"
+          : sectionState(
+              engramUnit(String(e.title)) !== null ? { ...section, deadlineAt: null } : section,
+              Boolean(e.is_open),
+            );
         const canEdit = state === "open" && !confirmed;
         const lockedReason = sequentialLocked
           ? `${access?.previousLabel || "이전 DAY"}를 제출하면 열려요.`
@@ -226,7 +235,7 @@ export async function GET() {
           masterOpen: Boolean(e.is_open) && section.isOpen,
           isCurrent: Boolean(access?.isCurrent),
           sequentialLocked,
-          deadlineAt: section.deadlineAt,
+          deadlineAt: engramUnit(String(e.title)) !== null ? null : section.deadlineAt,
           closedReason: lockedReason,
           questions: scoped.map(publicQuestion),
           submission: submissionView(
@@ -247,9 +256,12 @@ export async function GET() {
           engramUnit(String(e.title)) !== null && sectionViews.length > 0
             ? sectionViews.some((section) => section.isOpen)
             : Boolean(e.is_open),
-        deadlineAt: (e as { deadline_at?: string | null }).deadline_at
-          ? String((e as { deadline_at?: string | null }).deadline_at)
-          : null,
+        deadlineAt:
+          engramUnit(String(e.title)) !== null
+            ? null
+            : (e as { deadline_at?: string | null }).deadline_at
+              ? String((e as { deadline_at?: string | null }).deadline_at)
+              : null,
         alreadySubmitted: Boolean(sub) || sectionViews.some((section) => section.submission),
         questions: examQuestions.map((q) => publicQuestion(q as Record<string, unknown>)),
         sections: sectionViews,

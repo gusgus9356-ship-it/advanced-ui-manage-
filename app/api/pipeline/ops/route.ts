@@ -79,8 +79,8 @@ export async function POST(request: Request) {
     });
   }
 
-  if (action === "close-engram" || action === "open-engram-sequential") {
-    const open = action === "open-engram-sequential";
+  if (action === "close-engram" || action === "open-engram-sequential" || action === "clear-engram-deadlines") {
+    const open = action !== "close-engram";
     const { data: exams, error } = await db
       .from("exams")
       .select("id,title")
@@ -93,18 +93,18 @@ export async function POST(request: Request) {
     const examIds = exams.map((e) => Number(e.id));
     const sectionUpdate = await db
       .from("exam_sections")
-      .update({ is_open: open })
+      .update({ is_open: open, deadline_at: null })
       .in("exam_id", examIds)
       .select("id,exam_id,name,is_open");
     if (sectionUpdate.error) return jsonError(`DAY 상태 변경 실패: ${sectionUpdate.error.message}`, 500);
     const examUpdate = await db
       .from("exams")
-      .update({ is_open: open })
+      .update({ is_open: open, deadline_at: null })
       .in("id", examIds);
     if (examUpdate.error) return jsonError(`회차 상태 변경 실패: ${examUpdate.error.message}`, 500);
     return NextResponse.json({
       ok: true,
-      mode: open ? "sequential" : "closed",
+      mode: action === "clear-engram-deadlines" ? "deadlines-cleared" : open ? "sequential" : "closed",
       exams: exams.map((e) => ({ id: Number(e.id), title: String(e.title), isOpen: open })),
       sections: (sectionUpdate.data ?? []).map((section) => ({
         id: Number(section.id),

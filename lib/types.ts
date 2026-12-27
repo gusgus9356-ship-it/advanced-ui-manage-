@@ -6,7 +6,11 @@ export interface StudentSummary {
   loginId: string;
   /** ENGRAM 순차 진도. ENGRAM 회차가 없으면 null */
   engramProgress: { completed: number; total: number; currentLabel: string } | null;
-  /** 평균 정답률(%). 기록이 없으면 null (가짜 수치 표시 금지) */
+  /** ENGRAM 정답률(%). 예상 내신 점수와 분리한 별도 지표 */
+  engramAccuracy: number | null;
+  engramAssessmentCount: number;
+  engramTypes: { label: string; value: number; count?: number }[];
+  /** 학교 내신 평균 정답률(%). ENGRAM·모의·공통훈련 제외 */
   accuracy: number | null;
   trend: number | null;
   predicted: number | null;
@@ -144,10 +148,14 @@ export interface ParentViewData {
 /** 학생 본인 누적 기록. 정답 데이터는 포함하지 않는다. */
 export interface StudentStats {
   mode: "sample" | "live";
+  /** 학교 내신 기록만 */
   rounds: { title: string; rate: number; score: number; maxScore: number; takenAt: string }[];
   wrongTypes: { label: string; count: number }[];
   wrongTotal: number;
   averageRate: number | null;
+  /** ENGRAM·모의·공통훈련 기록은 내신 평균과 분리 */
+  trainingRounds: { title: string; rate: number; score: number; maxScore: number; takenAt: string }[];
+  trainingAverageRate: number | null;
 }
 
 export interface StudentSubmissionDetail {
