@@ -181,7 +181,16 @@ export async function POST(request: Request) {
           messages: [{ role: "user", content: weaknessPrompt(stats, anonymousId) }],
         }),
       });
-      if (!res.ok) throw new Error(`status ${res.status}`);
+      if (!res.ok) {
+        const errorBody = (await res.json().catch(() => null)) as {
+          error?: { type?: string; message?: string };
+        } | null;
+        const detail = [errorBody?.error?.type, errorBody?.error?.message]
+          .filter(Boolean)
+          .join(": ")
+          .slice(0, 300);
+        throw new Error(`status ${res.status}${detail ? ` ${detail}` : ""}`);
+      }
       const payload = (await res.json()) as { content?: { type: string; text?: string }[] };
       const text = (payload.content ?? [])
         .filter((block) => block.type === "text")
@@ -191,11 +200,12 @@ export async function POST(request: Request) {
       if (!parsed) throw new Error("parse failed");
       analysis = parsed;
       source = "ai";
-    } catch {
+    } catch (err) {
       analysis = fallbackWeaknessAnalysis(stats);
       source = "stats";
       model = null;
-      fallbackReason = "AI 호출에 실패해 통계 기반 분석으로 표시합니다.";
+      const detail = err instanceof Error ? err.message.slice(0, 300) : "unknown";
+      fallbackReason = `AI 호출에 실패해 통계 기반 분석으로 표시합니다. (${detail})`;
     }
   }
 
