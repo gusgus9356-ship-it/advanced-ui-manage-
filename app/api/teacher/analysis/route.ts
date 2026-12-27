@@ -145,7 +145,9 @@ export async function POST(request: Request) {
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
-    if (cached) {
+    const cachedContent = (cached?.content ?? {}) as { report?: unknown };
+    const cachedHasReport = typeof cachedContent.report === "string" && cachedContent.report.trim().length > 0;
+    if (cached && cachedHasReport) {
       return NextResponse.json({
         ok: true,
         cached: true,

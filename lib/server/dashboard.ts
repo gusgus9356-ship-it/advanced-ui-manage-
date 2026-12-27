@@ -540,12 +540,35 @@ export async function latestAnalysisReport(
   studentId: number,
   publishedOnly: boolean,
 ): Promise<{ report: string; summary: string | null; source: string } | null> {
-  let query = getServiceClient()
+  const db = getServiceClient();
+  let query = db
     .from("student_weakness_analyses")
-    .select("content,parent_summary,source")
+    .select("content,parent_summary,source,scope_key,created_at,published")
     .eq("student_id", studentId);
   if (publishedOnly) query = query.eq("published", true);
-  const { data: row } = await query.order("created_at", { ascending: false }).limit(1).maybeSingle();
+  const { data: publishedRow } = await query.order("created_at", { ascending: false }).limit(1).maybeSingle();
+  let row = publishedRow;
+  if (publishedOnly && publishedRow) {
+    // 공개 중인 옛 분석보다 최신 전체 분석이 있으면 새 본문을 우선한다.
+    // (재생성 시 공개 상태가 새 분석으로 옮겨가기 전 생성된 분석도 반영)
+    const { data: latest } = await db
+      .from("student_weakness_analyses")
+      .select("content,parent_summary,source,scope_key,created_at,published")
+      .eq("student_id", studentId)
+      .eq("scope_key", "all")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const latestReport = (latest?.content as { report?: unknown } | null)?.report;
+    if (
+      latest &&
+      String(latest.created_at) > String(publishedRow.created_at) &&
+      typeof latestReport === "string" &&
+      latestReport.trim()
+    ) {
+      row = latest;
+    }
+  }
   if (!row) return null;
   const content = (row.content ?? {}) as { report?: unknown };
   const report = typeof content.report === "string" ? content.report.trim() : "";
