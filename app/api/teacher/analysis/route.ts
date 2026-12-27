@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
+import { checkPipelineSyncSecret } from "@/lib/server/auth";
 import { jsonError, readJson, requireTeacher } from "@/lib/server/http";
 import { selectSections } from "@/lib/server/sections";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
@@ -26,8 +27,11 @@ type Row = Record<string, unknown>;
  * API 키가 없거나 호출이 실패하면 통계 기반 분석으로 폴백한다.
  */
 export async function POST(request: Request) {
-  const denied = await requireTeacher();
-  if (denied) return denied;
+  const pipelineAuthed = checkPipelineSyncSecret(request.headers.get("x-pipeline-sync-secret"));
+  if (!pipelineAuthed) {
+    const denied = await requireTeacher();
+    if (denied) return denied;
+  }
   if (!isLiveConfigured()) return jsonError("샘플 모드에서는 약점 분석을 실행할 수 없습니다.");
   const body = await readJson(request);
   const studentId = Number(body.studentId);
@@ -37,8 +41,20 @@ export async function POST(request: Request) {
   if (!studentId) return jsonError("studentId가 필요합니다.");
 
   const db = getServiceClient();
-  const { data: student } = await db.from("students").select("id").eq("id", studentId).maybeSingle();
+  const { data: student } = await db
+    .from("students")
+    .select("id,login_id,notes")
+    .eq("id", studentId)
+    .maybeSingle();
   if (!student) return jsonError("학생을 찾을 수 없습니다.", 404);
+  // 파이프라인 인증은 실제 학생 분석에 쓰지 못하게 테스트 학생으로 제한한다.
+  if (
+    pipelineAuthed &&
+    (String(student.notes || "") !== "pipeline-test" ||
+      !String(student.login_id || "").startsWith("test-"))
+  ) {
+    return jsonError("파이프라인 인증으로는 테스트 학생만 분석할 수 있습니다.", 403);
+  }
 
   let submissionsQuery = await db
     .from("submissions")

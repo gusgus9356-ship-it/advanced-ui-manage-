@@ -31,7 +31,7 @@ export async function POST(request: Request) {
   const db = getServiceClient();
   const [{ data: exam }, { data: student }] = await Promise.all([
     db.from("exams").select("id,title,school,is_open").eq("id", examId).maybeSingle(),
-    db.from("students").select("id,school").eq("id", studentId).maybeSingle(),
+    db.from("students").select("id,school,notes").eq("id", studentId).maybeSingle(),
   ]);
   if (!exam) return jsonError("회차를 찾을 수 없습니다.", 404);
   if (!student) return jsonError("학생 정보를 찾을 수 없습니다.", 404);
@@ -225,7 +225,11 @@ export async function POST(request: Request) {
   }
 
   // 알림 실패가 제출 실패로 이어지지 않게 내부에서 모두 흡수한다.
-  const telegram = await notifyTelegramSubmission({
+  // 파이프라인 테스트 학생 제출은 실제 알림을 보내지 않는다.
+  const isPipelineTest = String(student.notes || "") === "pipeline-test";
+  const telegram = isPipelineTest
+    ? { ok: false }
+    : await notifyTelegramSubmission({
     db,
     studentId,
     examTitle: section ? `${String(exam.title)} ${section.name}` : String(exam.title),

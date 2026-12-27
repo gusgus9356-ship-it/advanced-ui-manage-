@@ -46,6 +46,7 @@ export async function GET() {
     teacherAuthed: live ? await teacherSession() : false,
     student,
     parent,
+    authMode: "id-only",
     aiConfigured: Boolean(process.env.ANTHROPIC_API_KEY),
     telegramConfigured: isTelegramConfigured(),
   });
