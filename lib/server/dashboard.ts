@@ -549,7 +549,7 @@ export async function latestAnalysisReport(
   if (!row) return null;
   const content = (row.content ?? {}) as { report?: unknown };
   const report = typeof content.report === "string" ? content.report.trim() : "";
-  if (!report) return null;
+  if (!report && !row.parent_summary) return null;
   return {
     report,
     summary: row.parent_summary ? String(row.parent_summary) : null,
@@ -572,7 +572,7 @@ function reportHeader(data: DashboardData, studentId: number): string {
 export async function studentReportText(data: DashboardData, studentId: number): Promise<string> {
   if (data.mode === "live") {
     const latest = await latestAnalysisReport(studentId, false).catch(() => null);
-    if (latest) {
+    if (latest?.report) {
       const basis = latest.source === "ai" ? "AI 약점 분석 기반 리포트입니다." : "통계 기반 분석 리포트입니다.";
       return [reportHeader(data, studentId), "", latest.report, "", `(${basis})`].filter(Boolean).join("\n");
     }
@@ -791,8 +791,12 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
     const published = await latestAnalysisReport(studentId, true).catch(() => null);
     if (published) {
       publishedSummary = published.summary;
+      if (!published.report) {
+        // 리포트 본문이 없는 이전 분석은 요약만 표시하고 본문은 통계 요약 유지
+      } else {
       const basis = published.source === "ai" ? "AI 약점 분석 기반 리포트입니다." : "통계 기반 분석 리포트입니다.";
       report = [reportHeader(scoped, studentId), "", published.report, "", `(${basis})`].filter(Boolean).join("\n");
+      }
     }
   }
   return {
