@@ -10,7 +10,6 @@ export const dynamic = "force-dynamic";
  * 파이프라인 운영 작업 (x-pipeline-sync-secret 인증).
  * 선생님 비밀번호 없이 ENGRAM DAY 개설, 학생 아이디 확인/발급,
  * 테스트 학생 생성/정리를 하기 위한 내부 경로다.
- * 비밀번호·학부모 코드 해시는 절대 반환하지 않는다.
  */
 export async function POST(request: Request) {
   if (!checkPipelineSyncSecret(request.headers.get("x-pipeline-sync-secret"))) {
@@ -41,13 +40,7 @@ export async function POST(request: Request) {
           loginId = `student${student.id}-${suffix}`;
         }
         used.add(loginId);
-        let update = await db
-          .from("students")
-          .update({ login_id: loginId, must_change_password: false })
-          .eq("id", student.id);
-        if (update.error && update.error.message.includes("must_change_password")) {
-          update = await db.from("students").update({ login_id: loginId }).eq("id", student.id);
-        }
+        const update = await db.from("students").update({ login_id: loginId }).eq("id", student.id);
         if (update.error) return jsonError(`아이디 발급 실패: ${update.error.message}`, 500);
         student.login_id = loginId;
         assigned.push({ studentId: Number(student.id), loginId });

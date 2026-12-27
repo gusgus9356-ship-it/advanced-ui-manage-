@@ -33,8 +33,6 @@ export function sampleDashboard(): DashboardData {
       school: s.school,
       grade: s.grade,
       loginId: s.loginId,
-      hasPassword: false,
-      hasParentCode: false,
       accuracy: s.accuracy,
       trend: s.trend,
       predicted: s.predicted,
@@ -91,25 +89,11 @@ async function selectAll(table: string, columns: string, order?: { column: strin
   return (data ?? []) as unknown as Row[];
 }
 
-/**
- * 학생 목록 조회. parent_code_hash 컬럼(schema_v4.sql)이 아직 없으면
- * 학부모 코드 발급 여부만 false로 두고 나머지는 그대로 동작하게 한다.
- */
 async function selectStudents(): Promise<Row[]> {
-  try {
-    return await selectAll("students", "id,name,school,grade,login_id,password_hash,parent_code_hash", {
-      column: "id",
-      ascending: true,
-    });
-  } catch (err) {
-    if (err instanceof Error && err.message.includes("parent_code_hash")) {
-      return selectAll("students", "id,name,school,grade,login_id,password_hash", {
-        column: "id",
-        ascending: true,
-      });
-    }
-    throw err;
-  }
+  return selectAll("students", "id,name,school,grade,login_id", {
+    column: "id",
+    ascending: true,
+  });
 }
 
 /**
@@ -264,8 +248,6 @@ export async function liveDashboard(): Promise<DashboardData> {
       school: String(s.school || ""),
       grade: String(s.grade || ""),
       loginId: String(s.login_id || ""),
-      hasPassword: Boolean(s.password_hash),
-      hasParentCode: Boolean(s.parent_code_hash),
       accuracy: avg === null ? null : Math.round(avg),
       trend,
       predicted,
@@ -473,7 +455,7 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
   const data = await getDashboard();
   const student = data.students.find((s) => s.id === studentId);
   if (!student) return null;
-  const { loginId: _loginId, hasPassword: _hasPassword, hasParentCode: _hasParentCode, ...child } = student;
+  const { loginId: _loginId, ...child } = student;
 
   let submissions: ParentSubmission[];
   let openExams: ParentOpenExam[] = [];

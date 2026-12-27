@@ -11,7 +11,7 @@ interface SessionInfo {
   mode: "sample" | "live";
   missingEnv: string[];
   teacherAuthed: boolean;
-  student: { id: number; name: string; school: string; mustChangePassword?: boolean } | null;
+  student: { id: number; name: string; school: string } | null;
   parent: { id: number; name: string; school: string } | null;
   aiConfigured: boolean;
   telegramConfigured: boolean;
@@ -1101,11 +1101,11 @@ export default function Home() {
                     <span className={`status ${live ? "done" : ""}`}>{live ? "연결됨" : "샘플 모드"}</span>
                   </div>
                   <div className="list-row">
-                    <div><b>학생 로그인</b><div className="meta">학생은 아이디만으로 로그인해요. 임시 비밀번호 발급은 선택 기능이에요.</div></div>
+                    <div><b>학생 로그인</b><div className="meta">학생은 아이디만으로 로그인해요.</div></div>
                     <span className={`status ${live ? "done" : ""}`}>{live ? "사용 가능" : "샘플 모드"}</span>
                   </div>
                   <div className="list-row">
-                    <div><b>학부모 로그인</b><div className="meta">학부모는 자녀 아이디만으로 자녀 기록을 볼 수 있어요. 학부모 코드 발급은 선택 기능이에요.</div></div>
+                    <div><b>학부모 로그인</b><div className="meta">학부모는 자녀 아이디만으로 자녀 기록을 볼 수 있어요.</div></div>
                     <span className={`status ${live ? "done" : ""}`}>{live ? "사용 가능" : "샘플 모드"}</span>
                   </div>
                   <div className="list-row">
@@ -1120,7 +1120,7 @@ export default function Home() {
                     <div className="list-row">
                       <div>
                         <b>백업 · 내보내기</b>
-                        <div className="meta">학생·회차·제출 데이터를 내려받아요. 비밀번호와 학부모 코드 해시는 제외돼요. 회차 삭제 전에 받아두세요.</div>
+                        <div className="meta">학생·회차·제출 데이터를 내려받아요. 회차 삭제 전에 받아두세요.</div>
                       </div>
                       <span className="head-actions" style={{ flexWrap: "wrap" }}>
                         <a className="ghost-btn" href="/api/teacher/export?format=json">전체 백업 JSON</a>
@@ -1373,51 +1373,17 @@ function StudentsView({
   const [newSchool, setNewSchool] = useState("대명여고");
   const [newGrade, setNewGrade] = useState("고1");
   const [loginInputs, setLoginInputs] = useState<Record<number, string>>({});
-  const [issued, setIssued] = useState<Record<number, string>>({});
-  const [issuedParentCodes, setIssuedParentCodes] = useState<Record<number, string>>({});
   const [seeding, setSeeding] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [bulkBusy, setBulkBusy] = useState(false);
-  const [bulkResult, setBulkResult] = useState<{ kind: string; lines: string[] } | null>(null);
   const [showQr, setShowQr] = useState(false);
 
-  const bulkIssue = async (kind: "login" | "parent", scope: "missing" | "all") => {
-    if (!live) {
-      setNotice("샘플 모드에서는 발급할 수 없습니다.");
-      return;
-    }
-    const label = kind === "login" ? "임시 비밀번호" : "학부모 코드";
-    if (scope === "all" && !window.confirm(`전 학생 ${label}를 재발급할까요?\n\n기존 ${label}는 바로 무효가 돼요.`)) return;
-    setBulkBusy(true);
-    try {
-      const body = await fetchJson("/api/teacher/students/bulk-issue", {
-        method: "POST",
-        body: JSON.stringify({ kind, scope }),
-      });
-      const issued = (body.issued as { name: string; school: string; loginId: string; secret: string }[]) ?? [];
-      const skipped = (body.skipped as { name: string; reason: string }[]) ?? [];
-      setBulkResult({
-        kind: label,
-        lines: issued.map((i) => `${i.school} ${i.name} · 아이디 ${i.loginId} · ${label} ${i.secret}`),
-      });
-      setNotice(
-        `${label} ${issued.length}건을 발급했어요.` +
-          (skipped.length > 0 ? ` 건너뜀 ${skipped.length}건: ${skipped.map((x) => `${x.name}(${x.reason})`).join(", ")}` : ""),
-      );
-      await onChanged();
-    } catch (err) {
-      setNotice(err instanceof Error ? err.message : "발급하지 못했습니다.");
-    } finally {
-      setBulkBusy(false);
-    }
-  };
 
   return (
     <>
       <div className="page-head">
         <div>
           <h1 className="page-title">학생 관리</h1>
-          <p className="page-subtitle">학생 등록과 아이디 발급을 해요. 비밀번호·학부모 코드는 선택 기능이에요.</p>
+          <p className="page-subtitle">학생 등록과 아이디 발급을 해요. 학생·학부모 모두 아이디만으로 로그인해요.</p>
         </div>
       </div>
       <div className="pills">
@@ -1463,32 +1429,14 @@ function StudentsView({
       </div>
       {live && (
         <section className="card form-card">
-          <h3>계정 일괄 발급 · QR 접속</h3>
-          <p className="meta">발급 결과는 이 화면에서 한 번만 보여요. 복사해서 학생·학부모에게 전달하세요.</p>
+          <h3>학생 로그인 QR</h3>
+          <p className="meta">학생과 학부모는 아이디만 입력하면 로그인해요.</p>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
-            <button className="ghost-btn" disabled={bulkBusy} onClick={() => bulkIssue("login", "missing")}>미발급 학생 임시 비밀번호 일괄 발급</button>
-            <button className="ghost-btn" disabled={bulkBusy} onClick={() => bulkIssue("login", "all")}>전 학생 비밀번호 재발급</button>
-            <button className="ghost-btn" disabled={bulkBusy} onClick={() => bulkIssue("parent", "missing")}>미발급 학부모 코드 일괄 발급</button>
-            <button className="ghost-btn" disabled={bulkBusy} onClick={() => bulkIssue("parent", "all")}>전 학부모 코드 재발급</button>
             <button className="ghost-btn" onClick={() => setShowQr((v) => !v)}>{showQr ? "QR 닫기" : "학생 로그인 QR 보기"}</button>
           </div>
-          {bulkResult && bulkResult.lines.length > 0 && (
-            <div style={{ marginTop: 12 }}>
-              <pre className="analysis-text">{bulkResult.lines.join("\n")}</pre>
-              <button
-                className="ghost-btn"
-                onClick={async () => {
-                  await navigator.clipboard.writeText(bulkResult.lines.join("\n"));
-                  setNotice(`${bulkResult.kind} 발급 목록을 복사했어요.`);
-                }}
-              >
-                발급 목록 복사
-              </button>
-            </div>
-          )}
           {showQr && typeof window !== "undefined" && (
             <div style={{ marginTop: 12, display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
-              {/* QR에는 사이트 주소만 담긴다. 비밀번호·코드는 포함되지 않는다. */}
+              {/* QR에는 사이트 주소만 담긴다. */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 alt="학생 로그인 QR 코드"
@@ -1524,37 +1472,8 @@ function StudentsView({
                 <b>{s.name}</b>
                 <span className="meta" style={{ display: "block" }}>
                   {s.school || "학교 미입력"}{s.grade ? ` · ${s.grade}` : ""} · 로그인 아이디 {s.loginId || "미발급"}
-                  {` · 학부모 코드 ${s.hasParentCode ? "발급됨" : "미발급"}`}
                   {s.accuracy !== null ? ` · 정답률 ${s.accuracy}%` : " · 기록 없음"}
                 </span>
-                {issued[s.id] && (
-                  <span className="issued">
-                    임시 비밀번호: {issued[s.id]} (지금만 표시돼요){" "}
-                    <button
-                      className="ghost-btn"
-                      onClick={async () => {
-                        await navigator.clipboard.writeText(issued[s.id]);
-                        setNotice(`${s.name} 임시 비밀번호를 복사했어요. 학생에게 전달하세요.`);
-                      }}
-                    >
-                      복사
-                    </button>
-                  </span>
-                )}
-                {issuedParentCodes[s.id] && (
-                  <span className="issued">
-                    학부모 코드: {issuedParentCodes[s.id]} (지금만 표시돼요 · 선택 기능이라 기본 로그인에는 자녀 아이디만 필요해요){" "}
-                    <button
-                      className="ghost-btn"
-                      onClick={async () => {
-                        await navigator.clipboard.writeText(issuedParentCodes[s.id]);
-                        setNotice(`${s.name} 학부모 코드를 복사했어요.`);
-                      }}
-                    >
-                      복사
-                    </button>
-                  </span>
-                )}
               </span>
             </div>
             <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -1569,63 +1488,20 @@ function StudentsView({
                   <button
                     className="ghost-btn"
                     onClick={async () => {
-                      if (s.hasPassword && !window.confirm(`${s.name} 비밀번호를 초기화할까요?\n\n기존 비밀번호는 바로 무효가 되고, 임시 비밀번호가 새로 발급돼요. 기본 로그인은 아이디만으로 가능하고 비밀번호는 선택 기능이에요.`)) return;
                       try {
                         const body = await fetchJson("/api/teacher/students/login-issue", {
                           method: "POST",
                           body: JSON.stringify({ studentId: s.id, loginId: loginInputs[s.id] ?? s.loginId }),
                         });
-                        setIssued((prev) => ({ ...prev, [s.id]: String(body.temporaryPassword) }));
-                        setNotice(`${s.name} 로그인 계정을 발급했어요.`);
+                        setNotice(`${s.name} 아이디를 저장했어요: ${String(body.loginId)}`);
                         await onChanged();
                       } catch (err) {
                         setNotice(err instanceof Error ? err.message : "발급하지 못했습니다.");
                       }
                     }}
                   >
-                    {s.hasPassword ? "비밀번호 초기화" : "로그인 발급"}
+                    {s.loginId ? "아이디 저장" : "아이디 발급"}
                   </button>
-                  <button
-                    className="ghost-btn"
-                    onClick={async () => {
-                      if (s.hasParentCode && !window.confirm(`${s.name} 학부모 코드를 재발급할까요?\n\n기존 코드는 바로 무효가 돼요.`)) return;
-                      try {
-                        const body = await fetchJson("/api/teacher/students/parent-code", {
-                          method: "POST",
-                          body: JSON.stringify({ studentId: s.id }),
-                        });
-                        setIssuedParentCodes((prev) => ({ ...prev, [s.id]: String(body.parentCode) }));
-                        setNotice(`${s.name} 학부모 코드를 발급했어요. 이전 코드는 무효예요.`);
-                        await onChanged();
-                      } catch (err) {
-                        setNotice(err instanceof Error ? err.message : "발급하지 못했습니다.");
-                      }
-                    }}
-                  >
-                    {s.hasParentCode ? "학부모 코드 재발급" : "학부모 코드 발급"}
-                  </button>
-                  {s.hasParentCode && (
-                    <button
-                      className="ghost-btn"
-                      onClick={async () => {
-                        const ok = window.confirm(`${s.name} 학부모 코드를 폐기할까요?\n\n기본 로그인은 자녀 아이디만으로 계속 가능해요.`);
-                        if (!ok) return;
-                        try {
-                          await fetchJson("/api/teacher/students/parent-code", {
-                            method: "POST",
-                            body: JSON.stringify({ studentId: s.id, revoke: true }),
-                          });
-                          setIssuedParentCodes((prev) => ({ ...prev, [s.id]: "" }));
-                          setNotice(`${s.name} 학부모 코드를 폐기했어요.`);
-                          await onChanged();
-                        } catch (err) {
-                          setNotice(err instanceof Error ? err.message : "폐기하지 못했습니다.");
-                        }
-                      }}
-                    >
-                      코드 폐기
-                    </button>
-                  )}
                 </>
               )}
               <button className="ghost-btn" onClick={() => onSelect(s.id)}>상세 보기</button>
@@ -2619,7 +2495,7 @@ function StudentMode({
   onSessionChange,
 }: {
   live: boolean;
-  initialStudent: { id: number; name: string; school: string; mustChangePassword?: boolean } | null;
+  initialStudent: { id: number; name: string; school: string } | null;
   onBack: () => void;
   onSessionChange: () => Promise<unknown>;
 }) {
@@ -2633,13 +2509,7 @@ function StudentMode({
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [current, setCurrent] = useState(0);
   const [confirming, setConfirming] = useState(false);
-  const [showPwForm, setShowPwForm] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
-  const [pwCurrent, setPwCurrent] = useState("");
-  const [pwNew, setPwNew] = useState("");
-  const [pwConfirm, setPwConfirm] = useState("");
-  const [pwError, setPwError] = useState("");
-  const [pwNotice, setPwNotice] = useState("");
   const [draftNotice, setDraftNotice] = useState("");
   const [selectionNotice, setSelectionNotice] = useState("");
   const [stats, setStats] = useState<StudentStats | null>(null);
@@ -2761,25 +2631,6 @@ function StudentMode({
     saveDraft(student.id, baseExam?.id ?? exam.id, answers, sectionId);
   }, [answers, exam, student, readOnly, result]);
 
-  const changePassword = async () => {
-    setPwError("");
-    if (pwNew.length < 8) { setPwError("새 비밀번호는 8자 이상으로 정해주세요."); return; }
-    if (pwNew !== pwConfirm) { setPwError("새 비밀번호와 확인 입력이 달라요."); return; }
-    if (pwNew === pwCurrent) { setPwError("지금 비밀번호와 다른 비밀번호로 정해주세요."); return; }
-    try {
-      await fetchJson("/api/student/change-password", {
-        method: "POST",
-        body: JSON.stringify({ currentPassword: pwCurrent, newPassword: pwNew }),
-      });
-      setStudent((prev) => (prev ? { ...prev, mustChangePassword: false } : prev));
-      setShowPwForm(false);
-      setPwCurrent(""); setPwNew(""); setPwConfirm("");
-      setPwNotice("비밀번호가 변경됐어요. 다음 로그인부터 새 비밀번호를 쓰세요.");
-      await onSessionChange();
-    } catch (err) {
-      setPwError(err instanceof Error ? err.message : "비밀번호를 바꾸지 못했습니다.");
-    }
-  };
 
   const submit = async () => {
     if (!exam) return;
@@ -2880,7 +2731,7 @@ function StudentMode({
                     method: "POST",
                     body: JSON.stringify({ loginId }),
                   });
-                  setStudent(body.student as { id: number; name: string; school: string; mustChangePassword?: boolean });
+                  setStudent(body.student as { id: number; name: string; school: string });
                   await onSessionChange();
                 } catch (err) {
                   setError(err instanceof Error ? err.message : "로그인하지 못했습니다.");
@@ -3176,36 +3027,6 @@ function StudentMode({
               )}
             </div>
           </>
-        ) : student && live && showPwForm ? (
-          <>
-            <div className="phone-top">
-              <button aria-label="돌아가기" onClick={() => { setShowPwForm(false); setPwError(""); }}>‹</button>
-              <h1>비밀번호 변경</h1>
-              <span style={{ width: 28 }} />
-            </div>
-            <p className="meta" style={{ marginTop: 14 }}>
-              {"비밀번호는 선택 기능이에요. 지금 비밀번호가 있을 때만 바꿀 수 있어요."}
-            </p>
-            <form onSubmit={async (e) => { e.preventDefault(); await changePassword(); }}>
-              <div className="field">
-                <label htmlFor="pw-current">지금 비밀번호</label>
-                <input id="pw-current" type="password" value={pwCurrent} onChange={(e) => setPwCurrent(e.target.value)} autoComplete="current-password" />
-              </div>
-              <div className="field">
-                <label htmlFor="pw-new">새 비밀번호 (8자 이상)</label>
-                <input id="pw-new" type="password" value={pwNew} onChange={(e) => setPwNew(e.target.value)} autoComplete="new-password" />
-              </div>
-              <div className="field">
-                <label htmlFor="pw-confirm">새 비밀번호 확인</label>
-                <input id="pw-confirm" type="password" value={pwConfirm} onChange={(e) => setPwConfirm(e.target.value)} autoComplete="new-password" />
-              </div>
-              {pwError && <div className="warn">{pwError}</div>}
-              <button className="full-btn" type="submit">새 비밀번호로 바꾸기</button>
-            </form>
-            {(
-              <button className="ghost-btn full-ghost" onClick={() => { setShowPwForm(false); setPwError(""); }}>취소</button>
-            )}
-          </>
         ) : (
           <>
             <div className="phone-top">
@@ -3259,7 +3080,6 @@ function StudentMode({
                 </section>
               );
             })()}
-            {pwNotice && <div className="notice">{pwNotice}</div>}
             {error && <div className="warn">{error}</div>}
             {!exams ? (
               <p className="empty-note">회차를 불러오는 중이에요…</p>
@@ -3333,11 +3153,6 @@ function StudentMode({
                 )}
               </section>
             )}
-            {live && (
-              <button className="ghost-btn full-ghost" onClick={() => { setShowPwForm(true); setPwNotice(""); setPwError(""); }}>
-                비밀번호 변경
-              </button>
-            )}
             <button
               className="ghost-btn full-ghost"
               onClick={async () => {
@@ -3367,7 +3182,7 @@ function RoleSelect({
 }: {
   live: boolean;
   teacherAuthed: boolean;
-  student: { id: number; name: string; school: string; mustChangePassword?: boolean } | null;
+  student: { id: number; name: string; school: string } | null;
   parent: { id: number; name: string; school: string } | null;
   onPick: (mode: Mode) => void;
 }) {

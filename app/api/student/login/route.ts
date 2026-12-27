@@ -17,7 +17,7 @@ import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 
 export const dynamic = "force-dynamic";
 
-/** 학생 로그인: 선생님이 발급한 아이디만으로 로그인한다. 비밀번호는 선택 기능으로만 남긴다. */
+/** 학생 로그인: 선생님이 발급한 아이디만으로 로그인한다. */
 export async function POST(request: Request) {
   if (!isLiveConfigured()) return jsonError("샘플 모드에서는 실제 학생 로그인이 동작하지 않습니다.");
   const body = await readJson(request);
@@ -47,7 +47,6 @@ export async function POST(request: Request) {
       id: Number(student.id),
       name: String(student.name),
       school: String(student.school || ""),
-      mustChangePassword: false,
     },
   });
 }

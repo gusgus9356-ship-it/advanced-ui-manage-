@@ -19,7 +19,6 @@ export const dynamic = "force-dynamic";
 
 /**
  * 학부모 로그인: 자녀 아이디만으로 해당 자녀 화면에 들어간다.
- * 별도 학부모 코드 발급 기능은 선택 기능으로 남기되 기본 로그인에는 쓰지 않는다.
  */
 export async function POST(request: Request) {
   if (!isLiveConfigured()) return jsonError("샘플 모드에서는 실제 학부모 로그인이 동작하지 않습니다.");

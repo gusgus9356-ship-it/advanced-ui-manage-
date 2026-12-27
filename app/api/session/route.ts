@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 /** 현재 모드(샘플/라이브)와 로그인 상태. 비밀 값은 반환하지 않는다. */
 export async function GET() {
   const live = isLiveConfigured();
-  let student: { id: number; name: string; school: string; mustChangePassword: boolean } | null = null;
+  let student: { id: number; name: string; school: string } | null = null;
   let parent: { id: number; name: string; school: string } | null = null;
   if (live) {
     const db = getServiceClient();
@@ -25,7 +25,6 @@ export async function GET() {
           id: Number(data.id),
           name: String(data.name),
           school: String(data.school || ""),
-          mustChangePassword: false,
         };
       }
     }

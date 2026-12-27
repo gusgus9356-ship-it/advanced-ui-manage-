@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * 데이터 내보내기 (선생님 전용).
- * GET ?format=json : 학생·회차·문항·제출 전체 백업 (비밀번호/코드 해시는 제외)
+ * GET ?format=json : 학생·회차·문항·제출 전체 백업
  * GET ?format=csv&dataset=students|exams|submissions : 표 형태
  */
 
@@ -62,7 +62,7 @@ export async function GET(request: Request) {
   if (format === "json") {
     const payload = {
       exportedAt: new Date().toISOString(),
-      note: "비밀번호·학부모 코드 해시는 보안상 제외했습니다.",
+      note: "학생·학부모 로그인 정보는 포함하지 않았습니다.",
       students,
       exams,
       examQuestions: questions,

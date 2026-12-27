@@ -4,9 +4,6 @@ export interface StudentSummary {
   school: string;
   grade: string;
   loginId: string;
-  hasPassword: boolean;
-  /** 학부모 코드 발급 여부 (코드 자체·해시는 클라이언트에 내려보내지 않음) */
-  hasParentCode: boolean;
   /** 평균 정답률(%). 기록이 없으면 null (가짜 수치 표시 금지) */
   accuracy: number | null;
   trend: number | null;
@@ -105,8 +102,8 @@ export interface StudentExamQuestion {
   answerCount: number;
 }
 
-/** 학부모 화면용 자녀 요약. 로그인 아이디·비밀번호/코드 발급 상태는 제외한다. */
-export type ParentStudentSummary = Omit<StudentSummary, "loginId" | "hasPassword" | "hasParentCode">;
+/** 학부모 화면용 자녀 요약. 로그인 아이디는 제외한다. */
+export type ParentStudentSummary = Omit<StudentSummary, "loginId">;
 
 export interface ParentSubmission {
   id: number;
