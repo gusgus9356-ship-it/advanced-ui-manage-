@@ -1,4 +1,4 @@
-/* Edu English 학생 관리 앱 — 토큰/컴포넌트 단일 정의 */
+/* ENGRAM 학생 관리 앱 — 토큰/컴포넌트 단일 정의 */
 :root {
   --bg: #f7f8fa;
   --card: #ffffff;
@@ -201,6 +201,31 @@ button:active:not(:disabled) { transform: scale(.98); }
 .exam-progress-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .exam-progress-bar { height: 10px; background: #e9edf1; }
 .exam-progress-count { text-align: right; color: #4e5968; font-variant-numeric: tabular-nums; font-size: 13.5px; white-space: nowrap; }
+
+.engram-summary { border: 1px solid #e5e8ed; border-radius: 16px; padding: 18px; margin-bottom: 14px; background: #fbfcfd; }
+.engram-summary-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.engram-summary-head b { display: block; font-size: 16px; }
+.engram-summary-head small { display: block; color: var(--muted); margin-top: 4px; font-size: 13px; }
+.engram-summary-head strong { font-size: 24px; font-variant-numeric: tabular-nums; }
+.engram-summary-bar { display: block; height: 10px; background: #e9edf1; margin: 14px 0 6px; }
+.engram-groups { margin-top: 8px; }
+.engram-group { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 0; border-top: 1px solid #eef1f4; }
+.engram-group:first-child { border-top: 0; }
+.engram-group > span:first-child { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.engram-group small { color: var(--muted); font-weight: 600; }
+.engram-student-links { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.engram-student-links button { border: 1px solid #dfe4eb; background: #fff; border-radius: 999px; padding: 5px 10px; font: inherit; font-size: 13px; font-weight: 700; color: #4e5968; cursor: pointer; }
+.engram-student-links button:hover { border-color: #b9c2cf; color: var(--ink); }
+.engram-insights { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+.engram-insights > div { background: #fff; border: 1px solid #eef1f4; border-radius: 12px; padding: 12px; min-width: 0; }
+.engram-insights small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 700; margin-bottom: 5px; }
+.engram-insights b { display: block; font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .engram-group { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .engram-student-links { justify-content: flex-start; }
+  .engram-insights { grid-template-columns: 1fr; }
+}
+
 .recent-card { padding: 20px 22px; position: sticky; top: 82px; }
 .recent-count { color: var(--muted); font-size: 13px; font-weight: 600; }
 .recent-row {

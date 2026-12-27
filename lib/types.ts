@@ -5,7 +5,14 @@ export interface StudentSummary {
   grade: string;
   loginId: string;
   /** ENGRAM 순차 진도. ENGRAM 회차가 없으면 null */
-  engramProgress: { completed: number; total: number; currentLabel: string } | null;
+  engramProgress: {
+    completed: number;
+    total: number;
+    currentLabel: string;
+    currentUnit: number | null;
+    currentDay: string | null;
+    lastSubmittedAt: string | null;
+  } | null;
   /** ENGRAM 정답률(%). 예상 내신 점수와 분리한 별도 지표 */
   engramAccuracy: number | null;
   engramAssessmentCount: number;

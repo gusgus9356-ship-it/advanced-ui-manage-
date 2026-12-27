@@ -212,7 +212,14 @@ export function sequentialAccess(
 export function engramProgress(
   steps: SequentialStep[],
   submittedSectionIds: Set<number>,
-): { completed: number; total: number; currentLabel: string } | null {
+): {
+  completed: number;
+  total: number;
+  currentLabel: string;
+  currentUnit: number | null;
+  currentDay: string | null;
+  lastSubmittedAt: string | null;
+} | null {
   if (steps.length === 0) return null;
   const completed = steps.filter((step) => submittedSectionIds.has(step.section.id)).length;
   const current = steps.find((step) => !submittedSectionIds.has(step.section.id));
@@ -220,6 +227,9 @@ export function engramProgress(
     completed,
     total: steps.length,
     currentLabel: current ? current.label : "ENGRAM 전체 완료",
+    currentUnit: current?.unit ?? null,
+    currentDay: current?.section.name ?? null,
+    lastSubmittedAt: null,
   };
 }
 

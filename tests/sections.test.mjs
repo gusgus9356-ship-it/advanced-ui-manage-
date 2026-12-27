@@ -149,6 +149,9 @@ assert.deepEqual(engramProgress(steps, new Set([101, 102])), {
   completed: 2,
   total: 12,
   currentLabel: "ENGRAM UNIT 01 함축 DAY 03",
+  currentUnit: 1,
+  currentDay: "DAY 03",
+  lastSubmittedAt: null,
 });
 assert.equal(engramProgress(steps, new Set(steps.map((x) => x.section.id))).currentLabel, "ENGRAM 전체 완료");
 

@@ -2,6 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { answerKey, schools } from "@/lib/data";
+import {
+  compareEngramTitles,
+  engramUnitFromTitle,
+  selectCurrentHomework,
+  summarizeEngramStudents,
+} from "@/lib/dashboard-summary";
 import type { DashboardData, ParentViewData, StudentExam, StudentExamSection, StudentStats, StudentSummary } from "@/lib/types";
 
 type View = "dashboard" | "overview" | "students" | "exams" | "prediction" | "stats" | "detail" | "settings";
@@ -441,9 +447,36 @@ export default function Home() {
     : null;
   const wrongTotal = filtered.reduce((a, s) => a + s.wrongTotal, 0);
   const openExams = (data?.exams ?? []).filter((e) => e.isOpen);
+  const engramExams = openExams
+    .filter((e) => engramUnitFromTitle(e.title) !== null)
+    .sort((a, b) => compareEngramTitles(a.title, b.title));
+  const regularOpenExams = openExams
+    .filter((e) => engramUnitFromTitle(e.title) === null)
+    .sort((a, b) => {
+      const ta = a.deadlineAt ? new Date(a.deadlineAt).getTime() : Number.POSITIVE_INFINITY;
+      const tb = b.deadlineAt ? new Date(b.deadlineAt).getTime() : Number.POSITIVE_INFINITY;
+      return ta - tb || a.title.localeCompare(b.title, "ko");
+    });
+  const engramSummary = engramExams.length ? summarizeEngramStudents(students) : null;
   const careStudents = students.filter((s) => s.care);
   const recentSubmissions = (data?.submissions ?? []).slice(0, 8);
-  const missingTotal = openExams.reduce((a, e) => a + Math.max(0, e.totalStudents - e.submittedCount), 0);
+  // ENGRAM은 순차 진도로 관리하므로 일반 회차 미제출 건수에 섞지 않는다.
+  const missingTotal = regularOpenExams.reduce(
+    (a, e) => a + Math.max(0, e.totalStudents - e.submittedCount),
+    0,
+  );
+  const todayCheckStudents = Array.from(
+    new Map(
+      [
+        ...careStudents,
+        ...regularOpenExams.flatMap((exam) =>
+          exam.missingStudents
+            .map((missing) => students.find((student) => student.id === missing.id))
+            .filter((student): student is StudentSummary => Boolean(student)),
+        ),
+      ].map((student) => [student.id, student]),
+    ).values(),
+  );
   const dashStudents = [...students].sort((a, b) => (a.predicted ?? 999) - (b.predicted ?? 999));
   // 성적 통계 (전체 학생 기준, 기록 있는 학생만 평균에 포함)
   const schoolNames = Array.from(
@@ -508,7 +541,7 @@ export default function Home() {
         <div className="phone">
           <div className="login-hero">
             <div className="logo-mark"><Icon name="cap" size={26} /></div>
-            <h1>EduDash</h1>
+            <h1>ENGRAM</h1>
             <p>{loadError || "불러오는 중이에요…"}</p>
           </div>
         </div>
@@ -579,7 +612,7 @@ export default function Home() {
     <div className="shell">
       <header className="topbar">
         <button className="logo" onClick={() => setView("dashboard")} aria-label="대시보드로">
-          <span className="logo-mark"><Icon name="book" size={22} /></span> 내신 노트
+          <span className="logo-mark"><Icon name="book" size={22} /></span> ENGRAM
         </button>
         <nav className="topnav" aria-label="선생님 메뉴">
           {nav.map((item) => (
@@ -659,11 +692,81 @@ export default function Home() {
                   </div>
 
                   <section className="card chart-card dash-section">
-                    <h3>열린 시험 회차별 제출 현황</h3>
-                    {openExams.length === 0 ? (
-                      <p className="empty-note">열린 회차가 없어요. 새 회차 버튼으로 회차를 등록하세요.</p>
+                    <h3>제출 현황</h3>
+                    {engramSummary && (
+                      <div className="engram-summary">
+                        <div className="engram-summary-head">
+                          <div>
+                            <b>ENGRAM 진도</b>
+                            <small>
+                              전체 {engramSummary.completedSlots}/{engramSummary.totalSlots} DAY 완료 · 학생 {engramSummary.totalStudents}명
+                            </small>
+                          </div>
+                          <strong>{engramSummary.percent}%</strong>
+                        </div>
+                        <span className="bar-track engram-summary-bar">
+                          <span
+                            className="bar-fill"
+                            style={{ display: "block", width: `${engramSummary.percent}%`, background: "#333d4d" }}
+                          />
+                        </span>
+                        <div className="engram-groups">
+                          {engramSummary.groups.map((group) => (
+                            <div className="engram-group" key={group.label}>
+                              <span>
+                                <b>{group.shortLabel}</b>
+                                <small>
+                                  {group.completed >= (group.students[0]?.engramProgress?.total ?? 0)
+                                    ? "완료"
+                                    : "진행 중"}{" "}
+                                  {group.students.length}명
+                                </small>
+                              </span>
+                              <span className="engram-student-links">
+                                {group.students.map((student) => (
+                                  <button
+                                    key={student.id}
+                                    onClick={() => { setSelectedId(student.id); setView("detail"); }}
+                                  >
+                                    {student.name}
+                                  </button>
+                                ))}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="engram-insights">
+                          <div>
+                            <small>오늘 확인할 학생</small>
+                            <b>{todayCheckStudents.length ? todayCheckStudents.map((student) => student.name).join(", ") : "없음"}</b>
+                          </div>
+                          <div>
+                            <small>현재 DAY에서 멈춤</small>
+                            <b>
+                              {engramSummary.stalled.length
+                                ? engramSummary.stalled.map((student) => student.name).join(", ")
+                                : engramSummary.notStarted.length
+                                  ? `시작 전 ${engramSummary.notStarted.length}명`
+                                  : "없음"}
+                            </b>
+                          </div>
+                          <div>
+                            <small>진도 빠른 학생</small>
+                            <b>
+                              {engramSummary.fastest.length
+                                ? `${engramSummary.fastest.map((student) => student.name).join(", ")} · ${engramSummary.fastestCompleted} DAY 완료`
+                                : "아직 없음"}
+                            </b>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                    {regularOpenExams.length === 0 ? (
+                      !engramSummary && (
+                        <p className="empty-note">열린 회차가 없어요. 새 회차 버튼으로 회차를 등록하세요.</p>
+                      )
                     ) : (
-                      openExams.map((exam) => {
+                      regularOpenExams.map((exam) => {
                         const pct = exam.totalStudents > 0
                           ? Math.min(100, Math.round((exam.submittedCount / exam.totalStudents) * 100))
                           : 0;
@@ -678,17 +781,17 @@ export default function Home() {
                                 </small>
                               )}
                               {exam.sections.filter((section) => section.isOpen).map((section) => (
-                                <small key={section.id} style={{ display: "block", color: section.missingStudents.length ? "#be123c" : "var(--muted)" }}>
+                                <small key={section.id} style={{ display: "block", color: "var(--muted)" }}>
                                   {section.name} 제출 {section.submittedCount}/{section.totalStudents}명
                                   {section.avgRate !== null ? ` · 평균 정답률 ${section.avgRate}%` : ""}
                                   {section.missingStudents.length > 0
-                                    ? ` · 미제출 ${section.missingStudents.map((m) => m.name).join(", ")}`
+                                    ? ` · 미제출 ${section.missingStudents.length}명`
                                     : ""}
                                 </small>
                               ))}
                               {exam.sections.length === 0 && exam.missingStudents.length > 0 && (
-                                <small style={{ display: "block", color: "#be123c" }}>
-                                  미제출: {exam.missingStudents.map((m) => m.name).join(", ")}
+                                <small style={{ display: "block", color: "var(--muted)" }}>
+                                  미제출 {exam.missingStudents.length}명 · {exam.missingStudents.map((m) => m.name).join(", ")}
                                 </small>
                               )}
                             </span>
@@ -3044,36 +3147,48 @@ function StudentMode({
             </div>
             <p className="meta" style={{ marginTop: 14 }}>풀 회차를 선택하세요. 문제는 종이 시험지를 보세요.</p>
             {exams && exams.some((e) => e.isOpen) && (() => {
-              const homework = exams.filter((e) => e.isOpen).flatMap((e) =>
-                e.sections.length > 0
-                  ? e.sections
-                      .filter((section) => section.isOpen)
-                      .map((section) => ({
-                        key: `${e.id}-${section.id}`,
-                        title: `${e.title} ${section.name}`,
-                        deadlineAt: section.deadlineAt,
-                        submission: section.submission,
-                        open: () => startExam(e, section),
-                      }))
-                  : [{
-                      key: String(e.id),
-                      title: e.title,
-                      deadlineAt: e.deadlineAt,
-                      submission: e.submission,
-                      open: () => startExam(e),
-                    }],
-              );
-              const remaining = homework.filter((e) => !e.submission);
+              const candidates = [...exams]
+                .sort((a, b) => compareEngramTitles(a.title, b.title))
+                .filter((e) => e.isOpen)
+                .flatMap((e) =>
+                  e.sections.length > 0
+                    ? [...e.sections]
+                        .sort((a, b) => a.startNumber - b.startNumber)
+                        .map((section) => ({
+                          key: `${e.id}-${section.id}`,
+                          title: `${e.title} ${section.name}`,
+                          deadlineAt: section.deadlineAt,
+                          submitted: Boolean(section.submission),
+                          submission: section.submission,
+                          isCurrentSequential: section.isCurrent,
+                          sequentialLocked: section.sequentialLocked || !section.isOpen,
+                          open: () => startExam(e, section),
+                        }))
+                    : [{
+                        key: String(e.id),
+                        title: e.title,
+                        deadlineAt: e.deadlineAt,
+                        submitted: Boolean(e.submission),
+                        submission: e.submission,
+                        isCurrentSequential: false,
+                        sequentialLocked: false,
+                        open: () => startExam(e),
+                      }],
+                );
+              const homework = selectCurrentHomework(candidates);
+              const remaining = homework.filter((e) => !e.submitted);
               return (
                 <section className={`homework-card student-homework ${remaining.length > 0 ? "has-remaining" : ""}`}>
                   <div className="homework-head">
                     <h3>숙제 현황</h3>
                     <span className={`tag ${remaining.length > 0 ? "amber" : "green"}`}>
-                      {remaining.length > 0 ? `아직 안 한 숙제 ${remaining.length}개` : "숙제를 다 했어요"}
+                      {remaining.length > 0 ? "지금 할 숙제 1개" : "숙제를 다 했어요"}
                     </span>
                   </div>
-                  {remaining.length === 0 ? (
-                    <p className="meta homework-sub">진행 중인 숙제 {homework.length}개를 모두 제출했어요.</p>
+                  {homework.length === 0 ? (
+                    <p className="meta homework-sub">진행 중인 숙제가 없어요.</p>
+                  ) : remaining.length === 0 ? (
+                    <p className="meta homework-sub">지금 차례인 숙제를 제출했어요.</p>
                   ) : (
                     remaining.map((e) => (
                       <button key={e.key} className="homework-row homework-row-btn" onClick={e.open}>
@@ -3094,7 +3209,7 @@ function StudentMode({
             ) : exams.length === 0 ? (
               <p className="empty-note">지금 풀 수 있는 회차가 없어요. 선생님이 회차를 열면 여기에 나타나요.</p>
             ) : (
-              exams.map((e) => (
+              [...exams].sort((a, b) => compareEngramTitles(a.title, b.title)).map((e) => (
                 <button
                   key={e.id}
                   className="exam-pick"
@@ -3239,7 +3354,7 @@ function RoleSelect({
       <div className="phone role-phone">
         <div className="login-hero">
           <div className="logo-mark"><Icon name="cap" size={26} /></div>
-          <h1>Edu English</h1>
+          <h1>ENGRAM</h1>
           <p>어떤 역할로 들어가실까요?</p>
         </div>
         <div className="role-list">
@@ -3385,12 +3500,14 @@ function ParentMode({
           <div className="sample-banner">샘플 모드예요. 아래 수치는 화면 확인용 예시입니다.</div>
         )}
         {(() => {
-          const homework = [...view.openExams].sort((a, b) => {
-            if (a.submitted !== b.submitted) return a.submitted ? 1 : -1;
-            const ta = a.deadlineAt ? new Date(a.deadlineAt).getTime() : Infinity;
-            const tb = b.deadlineAt ? new Date(b.deadlineAt).getTime() : Infinity;
-            return ta - tb;
-          });
+          const homework = selectCurrentHomework(
+            [...view.openExams]
+              .sort((a, b) => compareEngramTitles(a.title, b.title))
+              .map((item) => ({
+                ...item,
+                isCurrentSequential: engramUnitFromTitle(item.title) !== null && !item.submitted,
+              })),
+          );
           const remaining = homework.filter((e) => !e.submitted).length;
           return (
             <section className={`card homework-card ${remaining > 0 ? "has-remaining" : ""}`}>

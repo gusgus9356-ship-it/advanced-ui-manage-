@@ -202,11 +202,19 @@ export async function liveDashboard(): Promise<DashboardData> {
     sectionsByExam,
   );
   const submittedSectionsByStudent = new Map<number, Set<number>>();
+  const engramSectionIds = new Set(engramSteps.map((step) => step.section.id));
+  const lastEngramSubmittedAtByStudent = new Map<number, string>();
   for (const sub of submissions) {
     if (!sub.section_id) continue;
-    const set = submittedSectionsByStudent.get(Number(sub.student_id)) ?? new Set<number>();
-    set.add(Number(sub.section_id));
-    submittedSectionsByStudent.set(Number(sub.student_id), set);
+    const studentId = Number(sub.student_id);
+    const sectionId = Number(sub.section_id);
+    const set = submittedSectionsByStudent.get(studentId) ?? new Set<number>();
+    set.add(sectionId);
+    submittedSectionsByStudent.set(studentId, set);
+    // submissions는 최신순이라 학생별 첫 ENGRAM 제출이 마지막 활동이다.
+    if (engramSectionIds.has(sectionId) && !lastEngramSubmittedAtByStudent.has(studentId)) {
+      lastEngramSubmittedAtByStudent.set(studentId, String(sub.submitted_at));
+    }
   }
 
   const examById = new Map(exams.map((e) => [Number(e.id), e]));
@@ -312,7 +320,12 @@ export async function liveDashboard(): Promise<DashboardData> {
       school: String(s.school || ""),
       grade: String(s.grade || ""),
       loginId: String(s.login_id || ""),
-      engramProgress: engramProgress(engramSteps, submittedSectionsByStudent.get(id) ?? new Set()),
+      engramProgress: (() => {
+        const progress = engramProgress(engramSteps, submittedSectionsByStudent.get(id) ?? new Set());
+        return progress
+          ? { ...progress, lastSubmittedAt: lastEngramSubmittedAtByStudent.get(id) ?? null }
+          : null;
+      })(),
       engramAccuracy: trainingAvg === null ? null : Math.round(trainingAvg),
       engramAssessmentCount: trainingPcts.length,
       engramTypes: trainingTypes.map((t) => ({ label: t.label, value: Math.round(t.value), count: t.count })),

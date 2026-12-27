@@ -1,4 +1,4 @@
-# EduDash · 학생 관리 (Next.js)
+# ENGRAM · 학생 관리 (Next.js)
 
 Streamlit 학생 관리 앱(`~/student-manager`)의 Next.js 버전입니다.
 디자인은 나노바나나 시안 4종(학습 현황 / 내신 점수 예측 / 학생 상세 분석 / 모바일 답안)을 기준으로 했습니다.
