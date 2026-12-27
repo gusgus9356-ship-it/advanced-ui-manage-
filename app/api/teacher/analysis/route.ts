@@ -163,7 +163,7 @@ export async function POST(request: Request) {
   let source: "ai" | "stats" = "stats";
   let model: string | null = null;
   let fallbackReason = process.env.ANTHROPIC_API_KEY ? "" : "ANTHROPIC_API_KEY가 없어 통계 기반 분석으로 표시합니다.";
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  const apiKey = process.env.ANTHROPIC_API_KEY?.trim().replace(/^["']|["']$/g, "");
   if (apiKey) {
     model = process.env.ANTHROPIC_WEAKNESS_MODEL || process.env.ANTHROPIC_MODEL || DEFAULT_MODEL;
     try {
