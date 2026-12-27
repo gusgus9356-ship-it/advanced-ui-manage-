@@ -41,3 +41,26 @@ alter table public.exam_sections enable row level security;
 revoke all on public.exam_sections from anon, authenticated;
 grant all on public.exam_sections to service_role;
 grant usage, select on all sequences in schema public to service_role;
+
+-- 학생별 AI 약점 분석 캐시 (선생님 전용 원문, 학부모 요약은 공개한 경우만 노출)
+create table if not exists public.student_weakness_analyses (
+    id             bigint generated always as identity primary key,
+    student_id     bigint not null references public.students(id) on delete cascade,
+    exam_id        bigint references public.exams(id) on delete set null,
+    section_id     bigint references public.exam_sections(id) on delete set null,
+    scope_key      text not null,
+    data_hash      text not null,
+    content        jsonb not null,
+    parent_summary text not null default '',
+    published      boolean not null default false,
+    source         text not null default 'stats',
+    model          text,
+    created_at     timestamptz not null default now()
+);
+
+create index if not exists idx_weakness_analyses_student_scope
+    on public.student_weakness_analyses (student_id, scope_key, data_hash, created_at desc);
+
+alter table public.student_weakness_analyses enable row level security;
+revoke all on public.student_weakness_analyses from anon, authenticated;
+grant all on public.student_weakness_analyses to service_role;

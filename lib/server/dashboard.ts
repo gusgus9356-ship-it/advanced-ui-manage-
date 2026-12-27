@@ -611,6 +611,18 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
       pendingAnswers: [],
     })),
   };
+  let publishedSummary: string | null = null;
+  if (data.mode === "live") {
+    const { data: summaryRow } = await getServiceClient()
+      .from("student_weakness_analyses")
+      .select("parent_summary")
+      .eq("student_id", studentId)
+      .eq("published", true)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    publishedSummary = summaryRow?.parent_summary ? String(summaryRow.parent_summary) : null;
+  }
   return {
     mode: data.mode,
     student: child,
@@ -618,5 +630,6 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
     openExams,
     report: parentReport(scoped, studentId),
     analysis: null, // 정답 노출 방지를 위해 학부모 응답에서 제외
+    publishedSummary,
   };
 }

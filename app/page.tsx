@@ -1052,17 +1052,7 @@ export default function Home() {
                     </table>
                   )}
                 </section>
-                <section className="card table-card">
-                  <h3>최근 오답 분석</h3>
-                  {data.analyses[selected.id] ? (
-                    <pre className="analysis-text">{data.analyses[selected.id]}</pre>
-                  ) : (
-                    <p className="empty-note">
-                      아직 분석이 없어요. 과제·시험 화면의 최근 제출에서 오답 분석을 실행하세요.
-                      {!data.aiConfigured && " (ANTHROPIC_API_KEY 등록 필요)"}
-                    </p>
-                  )}
-                </section>
+                <WeaknessPanel live={live} studentId={selected.id} exams={data.exams} aiConfigured={data.aiConfigured} />
               </>
             )}
 
@@ -1202,6 +1192,163 @@ function TeacherLogin({ onDone, onBack }: { onDone: () => Promise<void>; onBack:
         <button className="ghost-btn full-ghost" onClick={onBack}>역할 선택으로 돌아가기</button>
       </div>
     </div>
+  );
+}
+
+
+interface WeaknessAnalysisView {
+  sampleSize: number;
+  submissionCount: number;
+  insufficientData: boolean;
+  metadataLimited: boolean;
+  weaknesses: { title: string; evidence: string[]; reason: string }[];
+  strengths: string[];
+  prescription: { retry: string[]; checkQuestions: string[] };
+  parentSummary: string;
+  basisNote: string;
+}
+
+function formatWeaknessAnalysis(a: WeaknessAnalysisView): string {
+  if (!a) return "";
+  return [
+    `표본: 제출 ${a.submissionCount}건 · ${a.sampleSize}문항${a.insufficientData ? " · 판단 보류(표본 부족)" : ""}`,
+    "",
+    "핵심 약점",
+    ...a.weaknesses.map((w, i) => `${i + 1}. ${w.title}\n   근거: ${w.evidence.join(", ") || "반복 오답 없음"}\n   이유: ${w.reason}`),
+    "",
+    "강점",
+    ...(a.strengths.length ? a.strengths.map((x) => `- ${x}`) : ["- 아직 뚜렷한 강점 데이터가 적어요."]),
+    "",
+    "다음 학습 처방",
+    ...a.prescription.retry.map((x) => `- 다시 풀기: ${x}`),
+    ...a.prescription.checkQuestions.map((x) => `- 수업 확인 질문: ${x}`),
+    "",
+    `학부모 한 줄 요약: ${a.parentSummary}`,
+    a.basisNote ? `\n분석 기준: ${a.basisNote}` : "",
+  ].join("\n");
+}
+
+function WeaknessPanel({
+  live,
+  studentId,
+  exams,
+  aiConfigured,
+}: {
+  live: boolean;
+  studentId: number;
+  exams: DashboardData["exams"];
+  aiConfigured: boolean;
+}) {
+  const [scope, setScope] = useState("all");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{
+    analysis: WeaknessAnalysisView;
+    analysisId: number | null;
+    cached: boolean;
+    source: string;
+    published: boolean;
+    fallbackReason?: string;
+    storageNote?: string;
+  } | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setResult(null);
+    setError("");
+    setScope("all");
+  }, [studentId]);
+
+  const run = async (regenerate: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      const [kind, id] = scope.split(":");
+      const body = await fetchJson("/api/teacher/analysis", {
+        method: "POST",
+        body: JSON.stringify({
+          studentId,
+          examId: kind === "exam" ? Number(id) : undefined,
+          sectionId: kind === "section" ? Number(id) : undefined,
+          regenerate,
+        }),
+      });
+      setResult({
+        analysis: body.analysis as WeaknessAnalysisView,
+        analysisId: body.analysisId ? Number(body.analysisId) : null,
+        cached: Boolean(body.cached),
+        source: String(body.source ?? "stats"),
+        published: Boolean(body.published),
+        fallbackReason: body.fallbackReason ? String(body.fallbackReason) : "",
+        storageNote: body.storageNote ? String(body.storageNote) : "",
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "분석하지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card table-card">
+      <h3>AI 약점 분석</h3>
+      <p className="meta">
+        버튼을 눌렀을 때만 분석해요. 같은 데이터면 저장된 결과를 먼저 보여주고, 이름·학교·아이디는 외부 AI에 보내지 않아요.
+        {!aiConfigured && " 현재 ANTHROPIC_API_KEY가 없어 통계 기반 분석으로 표시돼요."}
+      </p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0" }}>
+        <select className="select" value={scope} onChange={(e) => { setScope(e.target.value); setResult(null); }} aria-label="분석 범위">
+          <option value="all">전체 기록</option>
+          {exams.map((exam) => (
+            <option key={`exam-${exam.id}`} value={`exam:${exam.id}`}>{exam.title} 전체</option>
+          ))}
+          {exams.flatMap((exam) =>
+            exam.sections.map((section) => (
+              <option key={`section-${section.id}`} value={`section:${section.id}`}>
+                {exam.title} {section.name}
+              </option>
+            )),
+          )}
+        </select>
+        <button className="primary-btn" disabled={!live || busy} onClick={() => run(false)}>
+          {busy ? "분석 중…" : "AI 약점 분석"}
+        </button>
+        {result && (
+          <button className="ghost-btn" disabled={busy} onClick={() => run(true)}>재생성</button>
+        )}
+        {result?.analysisId && (
+          <button
+            className="ghost-btn"
+            disabled={busy}
+            onClick={async () => {
+              try {
+                await fetchJson("/api/teacher/analysis", {
+                  method: "PATCH",
+                  body: JSON.stringify({ analysisId: result.analysisId, published: !result.published }),
+                });
+                setResult({ ...result, published: !result.published });
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "공개 설정을 바꾸지 못했습니다.");
+              }
+            }}
+          >
+            {result.published ? "학부모 요약 공개 중 · 숨기기" : "학부모 요약 공개"}
+          </button>
+        )}
+      </div>
+      {!live && <p className="empty-note">샘플 모드에서는 실제 분석을 실행할 수 없어요.</p>}
+      {error && <div className="warn">{error}</div>}
+      {result && (
+        <>
+          <p className="meta">
+            {result.source === "ai" ? "AI 분석" : "통계 기반 분석"}
+            {result.cached ? " · 저장된 결과" : ""}
+            {result.fallbackReason ? ` · ${result.fallbackReason}` : ""}
+            {result.storageNote ? ` · ${result.storageNote}` : ""}
+          </p>
+          <pre className="analysis-text">{formatWeaknessAnalysis(result.analysis)}</pre>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -2382,7 +2529,7 @@ function ExamsView({
 
       {live && (
         <section className="card form-card">
-          <h3>최근 제출 · 오답 분석</h3>
+          <h3>최근 제출 · AI 약점 분석</h3>
           {data.submissions.length === 0 && <p className="empty-note">아직 제출이 없어요.</p>}
           {data.submissions.slice(0, 10).map((sub) => (
             <div key={sub.id} className="pending-block">
@@ -2399,9 +2546,12 @@ function ExamsView({
                     try {
                       const body = await fetchJson("/api/teacher/analysis", {
                         method: "POST",
-                        body: JSON.stringify({ submissionId: sub.id }),
+                        body: JSON.stringify({ studentId: sub.studentId, examId: sub.examId }),
                       });
-                      setAnalysisResult((prev) => ({ ...prev, [sub.id]: String(body.content ?? "") }));
+                      setAnalysisResult((prev) => ({
+                        ...prev,
+                        [sub.id]: formatWeaknessAnalysis(body.analysis as WeaknessAnalysisView),
+                      }));
                       await onChanged();
                     } catch (err) {
                       setNotice(err instanceof Error ? err.message : "분석하지 못했습니다.");
@@ -2410,13 +2560,13 @@ function ExamsView({
                     }
                   }}
                 >
-                  {analysisBusy === sub.id ? "분석 중…" : "Claude 오답 분석"}
+                  {analysisBusy === sub.id ? "분석 중…" : "AI 약점 분석"}
                 </button>
               </div>
               {analysisResult[sub.id] && <pre className="analysis-text">{analysisResult[sub.id]}</pre>}
             </div>
           ))}
-          {!data.aiConfigured && <p className="empty-note">ANTHROPIC_API_KEY가 없으면 분석 대신 안내가 표시돼요.</p>}
+          {!data.aiConfigured && <p className="empty-note">ANTHROPIC_API_KEY가 없으면 통계 기반 약점 분석으로 표시돼요.</p>}
         </section>
       )}
     </>
@@ -3532,6 +3682,12 @@ function ParentMode({
           )}
         </section>
 
+        {view.publishedSummary && (
+          <section className="card form-card">
+            <h3>선생님 학습 코멘트</h3>
+            <p>{view.publishedSummary}</p>
+          </section>
+        )}
         <section className="card form-card">
           <div className="detail-head">
             <h3>선생님 리포트</h3>

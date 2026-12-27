@@ -1,124 +1,238 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
-import { CIRCLED } from "@/lib/server/grading";
 import { jsonError, readJson, requireTeacher } from "@/lib/server/http";
+import { selectSections } from "@/lib/server/sections";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
+import {
+  buildWeaknessStats,
+  fallbackWeaknessAnalysis,
+  parseWeaknessAnalysis,
+  weaknessPrompt,
+  type WeaknessAnalysis,
+  type WeaknessItemInput,
+} from "@/lib/server/weakness";
 
 export const dynamic = "force-dynamic";
 
-const DEFAULT_MODEL = "claude-sonnet-4-5";
+const DEFAULT_MODEL = "claude-haiku-4-5";
 
-function fmtAnswer(kind: string, answer: string): string {
-  const value = String(answer ?? "").trim();
-  if (kind === "객관식" && "12345".includes(value)) return CIRCLED[Number(value) - 1];
-  return value || "(무답)";
-}
+type Row = Record<string, unknown>;
 
 /**
- * Claude 오답 분석. ANTHROPIC_API_KEY가 없으면 안내만 반환하고
- * 가짜 분석을 저장하지 않는다. 결과는 wrong_analyses에 저장한다.
- * body: { submissionId }
+ * 학생별 AI 약점 분석 (선생님 전용, 버튼 클릭 시에만 호출).
+ * body: { studentId, examId?, sectionId?, regenerate? }
+ * PATCH body: { analysisId, published } — 학부모 요약 공개 여부
+ * 이름·학교·아이디는 외부 AI에 보내지 않고 익명 ID만 사용한다.
+ * API 키가 없거나 호출이 실패하면 통계 기반 분석으로 폴백한다.
  */
 export async function POST(request: Request) {
   const denied = await requireTeacher();
   if (denied) return denied;
-  if (!isLiveConfigured()) {
-    return jsonError("샘플 모드에서는 오답 분석을 실행할 수 없습니다. 환경변수를 먼저 등록하세요.");
-  }
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) {
-    return jsonError("오답 분석을 실행할 수 없습니다. Vercel 환경변수에 ANTHROPIC_API_KEY를 등록하세요.");
-  }
+  if (!isLiveConfigured()) return jsonError("샘플 모드에서는 약점 분석을 실행할 수 없습니다.");
   const body = await readJson(request);
-  const submissionId = Number(body.submissionId);
-  if (!submissionId) return jsonError("submissionId가 필요합니다.");
+  const studentId = Number(body.studentId);
+  const examId = body.examId ? Number(body.examId) : null;
+  const sectionId = body.sectionId ? Number(body.sectionId) : null;
+  const regenerate = Boolean(body.regenerate);
+  if (!studentId) return jsonError("studentId가 필요합니다.");
 
   const db = getServiceClient();
-  const { data: submission } = await db
+  const { data: student } = await db.from("students").select("id").eq("id", studentId).maybeSingle();
+  if (!student) return jsonError("학생을 찾을 수 없습니다.", 404);
+
+  let submissionsQuery = await db
     .from("submissions")
-    .select("id,exam_id,student_id")
-    .eq("id", submissionId)
-    .maybeSingle();
-  if (!submission) return jsonError("제출을 찾을 수 없습니다.", 404);
+    .select("id,exam_id,section_id,submitted_at")
+    .eq("student_id", studentId)
+    .order("submitted_at", { ascending: true });
+  if (submissionsQuery.error && submissionsQuery.error.message.includes("section_id")) {
+    submissionsQuery = (await db
+      .from("submissions")
+      .select("id,exam_id,submitted_at")
+      .eq("student_id", studentId)
+      .order("submitted_at", { ascending: true })) as typeof submissionsQuery;
+  }
+  if (submissionsQuery.error) return jsonError(`제출 조회 실패: ${submissionsQuery.error.message}`, 500);
+  let submissions = (submissionsQuery.data ?? []) as unknown as Row[];
+  if (examId) submissions = submissions.filter((s) => Number(s.exam_id) === examId);
+  if (sectionId) submissions = submissions.filter((s) => Number(s.section_id) === sectionId);
+  if (submissions.length === 0) {
+    return jsonError("선택한 범위에 제출 기록이 없어 분석할 수 없습니다.");
+  }
 
-  const [{ data: student }, { data: exam }, { data: answers }] = await Promise.all([
-    db.from("students").select("name").eq("id", submission.student_id).maybeSingle(),
-    db.from("exams").select("title").eq("id", submission.exam_id).maybeSingle(),
-    db.from("submission_answers").select("question_id,answer,is_correct").eq("submission_id", submissionId),
+  const submissionIds = submissions.map((s) => Number(s.id));
+  const examIds = [...new Set(submissions.map((s) => Number(s.exam_id)))];
+  const [{ data: exams }, { sections }, { data: answers }] = await Promise.all([
+    db.from("exams").select("id,title").in("id", examIds),
+    selectSections(db).catch(() => ({ sections: [], available: false })),
+    db
+      .from("submission_answers")
+      .select("submission_id,question_id,answer,is_correct,earned,needs_review")
+      .in("submission_id", submissionIds),
   ]);
-  const wrongs = (answers ?? []).filter((a) => !a.is_correct);
-  if (wrongs.length === 0) return jsonError("틀린 문항이 없어 분석할 내용이 없습니다.");
+  const examTitle = new Map((exams ?? []).map((e) => [Number(e.id), String(e.title)]));
+  const sectionName = new Map(sections.map((s) => [s.id, s.name]));
+  const submissionById = new Map(submissions.map((s) => [Number(s.id), s]));
 
-  const { data: questions } = await db
+  const questionIds = [...new Set((answers ?? []).map((a) => Number(a.question_id)))];
+  let questionsQuery = await db
     .from("exam_questions")
-    .select("id,label,kind,answer,qtype,difficulty,source,body")
-    .in("id", wrongs.map((a) => a.question_id));
-  const questionById = new Map((questions ?? []).map((q) => [Number(q.id), q]));
-
-  const lines = [
-    "너는 영어 내신·모의고사 오답 분석 전문가다. 아래 학생이 틀린 문항들을 보고",
-    "문항별로 왜 그 오답을 골랐을지, 어떤 개념·독해 습관이 약한지 분석해라.",
-    "마지막에 반복 패턴 요약과 다음 보강 방향 2~3가지를 써라. 한국어로, 간결하게.",
-    "",
-    `학생: ${student?.name ?? ""} / 회차: ${exam?.title ?? ""} / 오답 ${wrongs.length}문항`,
-  ];
-  for (const a of wrongs) {
-    const q = questionById.get(Number(a.question_id));
-    if (!q) continue;
-    lines.push(
-      "",
-      `[${q.label}번 · ${q.qtype || "기타"} · 난이도 ${q.difficulty || "평범"}${q.source ? ` · 출처 ${q.source}` : ""}]`,
-      `정답: ${fmtAnswer(String(q.kind), String(q.answer ?? ""))} / 학생 답: ${fmtAnswer(String(q.kind), String(a.answer ?? ""))}`,
-    );
-    const bodyText = String(q.body ?? "").trim();
-    if (bodyText) lines.push(`문항 본문:\n${bodyText.slice(0, 3000)}`);
+    .select("id,number,label,kind,answer,qtype,points,difficulty,source")
+    .in("id", questionIds);
+  if (questionsQuery.error) {
+    questionsQuery = (await db
+      .from("exam_questions")
+      .select("id,number,label,kind,answer,qtype,points")
+      .in("id", questionIds)) as typeof questionsQuery;
   }
+  const questionById = new Map(
+    ((questionsQuery.data ?? []) as unknown as Row[]).map((q) => [Number(q.id), q]),
+  );
 
-  const model = process.env.ANTHROPIC_MODEL || DEFAULT_MODEL;
-  let content = "";
-  try {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: 2500,
-        messages: [{ role: "user", content: lines.join("\n") }],
-      }),
+  const items: WeaknessItemInput[] = [];
+  for (const answer of (answers ?? []) as unknown as Row[]) {
+    const submission = submissionById.get(Number(answer.submission_id));
+    const question = questionById.get(Number(answer.question_id));
+    if (!submission || !question) continue;
+    items.push({
+      examTitle: examTitle.get(Number(submission.exam_id)) ?? "회차",
+      sectionName: submission.section_id ? sectionName.get(Number(submission.section_id)) ?? "" : "",
+      submittedAt: String(submission.submitted_at ?? ""),
+      number: Number(question.number ?? 0),
+      label: String(question.label ?? question.number ?? ""),
+      kind: String(question.kind ?? ""),
+      qtype: String(question.qtype ?? "기타"),
+      points: Number(question.points ?? 0),
+      earned: Number(answer.earned ?? 0),
+      isCorrect: Boolean(answer.is_correct),
+      needsReview: Boolean(answer.needs_review),
+      myAnswer: String(answer.answer ?? ""),
+      correctAnswer: String(question.answer ?? ""),
+      difficulty: question.difficulty ? String(question.difficulty) : undefined,
+      source: question.source ? String(question.source) : undefined,
+      hasMetadata: Boolean(question.difficulty || question.source),
     });
-    if (!res.ok) {
-      const detail = await res.text();
-      const hint =
-        res.status === 401
-          ? "ANTHROPIC_API_KEY가 올바른지 확인하세요."
-          : res.status === 400 && /credit|billing/i.test(detail)
-            ? "Anthropic Console의 크레딧·결제 수단을 확인하세요."
-            : res.status === 429
-              ? "호출 한도에 걸렸습니다. 잠시 뒤 다시 시도하세요."
-              : "AI 키와 모델 설정을 확인한 뒤 다시 시도하세요.";
-      return jsonError(`오답 분석을 실행할 수 없습니다. ${hint}`, 502);
-    }
-    const payload = (await res.json()) as { content?: { type: string; text?: string }[] };
-    content = (payload.content ?? [])
-      .filter((block) => block.type === "text")
-      .map((block) => block.text ?? "")
-      .join("\n")
-      .trim();
-  } catch {
-    return jsonError("오답 분석을 실행할 수 없습니다. 연결 상태를 확인한 뒤 다시 시도하세요.", 502);
   }
-  if (!content) return jsonError("Claude 응답을 받지 못했습니다. 키와 모델 설정을 확인하세요.", 502);
+  items.sort((a, b) => a.submittedAt.localeCompare(b.submittedAt) || a.number - b.number);
+  const stats = buildWeaknessStats(items);
+  const scopeKey = sectionId ? `section:${sectionId}` : examId ? `exam:${examId}` : "all";
+  const dataHash = createHash("sha256").update(JSON.stringify({ scopeKey, items })).digest("hex");
 
-  const { error } = await db.from("wrong_analyses").insert({
-    submission_id: submission.id,
-    student_id: submission.student_id,
-    exam_id: submission.exam_id,
-    content,
+  // 같은 데이터면 저장된 결과를 먼저 보여준다 (재생성 버튼을 눌렀을 때만 다시 호출).
+  if (!regenerate) {
+    const { data: cached } = await db
+      .from("student_weakness_analyses")
+      .select("id,content,source,model,parent_summary,published,created_at")
+      .eq("student_id", studentId)
+      .eq("scope_key", scopeKey)
+      .eq("data_hash", dataHash)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (cached) {
+      return NextResponse.json({
+        ok: true,
+        cached: true,
+        analysisId: Number(cached.id),
+        source: String(cached.source),
+        model: cached.model ? String(cached.model) : null,
+        published: Boolean(cached.published),
+        createdAt: String(cached.created_at),
+        analysis: cached.content as WeaknessAnalysis,
+      });
+    }
+  }
+
+  let analysis = fallbackWeaknessAnalysis(stats);
+  let source: "ai" | "stats" = "stats";
+  let model: string | null = null;
+  let fallbackReason = process.env.ANTHROPIC_API_KEY ? "" : "ANTHROPIC_API_KEY가 없어 통계 기반 분석으로 표시합니다.";
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (apiKey) {
+    model = process.env.ANTHROPIC_WEAKNESS_MODEL || process.env.ANTHROPIC_MODEL || DEFAULT_MODEL;
+    try {
+      const anonymousId = `student-${createHash("sha256").update(String(studentId)).digest("hex").slice(0, 8)}`;
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": apiKey,
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify({
+          model,
+          max_tokens: 1800,
+          messages: [{ role: "user", content: weaknessPrompt(stats, anonymousId) }],
+        }),
+      });
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      const payload = (await res.json()) as { content?: { type: string; text?: string }[] };
+      const text = (payload.content ?? [])
+        .filter((block) => block.type === "text")
+        .map((block) => block.text ?? "")
+        .join("\n");
+      const parsed = parseWeaknessAnalysis(text, stats);
+      if (!parsed) throw new Error("parse failed");
+      analysis = parsed;
+      source = "ai";
+    } catch {
+      analysis = fallbackWeaknessAnalysis(stats);
+      source = "stats";
+      model = null;
+      fallbackReason = "AI 호출에 실패해 통계 기반 분석으로 표시합니다.";
+    }
+  }
+
+  const { data: saved, error: saveError } = await db
+    .from("student_weakness_analyses")
+    .insert({
+      student_id: studentId,
+      exam_id: examId,
+      section_id: sectionId,
+      scope_key: scopeKey,
+      data_hash: dataHash,
+      content: analysis,
+      parent_summary: analysis.parentSummary,
+      published: false,
+      source,
+      model,
+    })
+    .select("id,created_at")
+    .single();
+  return NextResponse.json({
+    ok: true,
+    cached: false,
+    analysisId: saved ? Number(saved.id) : null,
+    source,
     model,
+    published: false,
+    createdAt: saved ? String(saved.created_at) : new Date().toISOString(),
+    fallbackReason,
+    storageNote: saveError
+      ? "schema_v9.sql 실행 전이라 분석 결과를 저장하지 못했습니다. 통계/AI 분석 자체는 표시됩니다."
+      : "",
+    analysis,
   });
-  if (error) return jsonError(`분석 저장 실패: ${error.message}`, 500);
-  return NextResponse.json({ ok: true, content });
+}
+
+export async function PATCH(request: Request) {
+  const denied = await requireTeacher();
+  if (denied) return denied;
+  if (!isLiveConfigured()) return jsonError("샘플 모드에서는 공개 설정을 바꿀 수 없습니다.");
+  const body = await readJson(request);
+  const analysisId = Number(body.analysisId);
+  if (!analysisId) return jsonError("analysisId가 필요합니다.");
+  const { error } = await getServiceClient()
+    .from("student_weakness_analyses")
+    .update({ published: Boolean(body.published) })
+    .eq("id", analysisId);
+  if (error) {
+    return jsonError(
+      error.message.includes("student_weakness_analyses")
+        ? "schema_v9.sql을 먼저 실행해주세요."
+        : `공개 설정 실패: ${error.message}`,
+      500,
+    );
+  }
+  return NextResponse.json({ ok: true, published: Boolean(body.published) });
 }

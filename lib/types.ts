@@ -138,6 +138,8 @@ export interface ParentViewData {
   openExams: ParentOpenExam[];
   report: string;
   analysis: string | null;
+  /** 선생님이 공개한 AI 약점 분석 요약만. 원문·정답은 포함하지 않는다. */
+  publishedSummary: string | null;
 }
 
 /** 학생 본인 누적 기록. 정답 데이터는 포함하지 않는다. */
