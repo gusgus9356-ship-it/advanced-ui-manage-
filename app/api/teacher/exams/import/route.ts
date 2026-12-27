@@ -5,6 +5,7 @@ import { jsonError, readJson } from "@/lib/server/http";
 import { regradeExam } from "@/lib/server/regrade";
 import { replaceSections, sectionDefsFromBody, type SectionDef } from "@/lib/server/sections";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
+import type { QuestionMetadata } from "@/lib/server/question-metadata";
 import { parseVerifiedMarkdown } from "@/lib/server/verified";
 
 export const dynamic = "force-dynamic";
@@ -73,6 +74,7 @@ export async function POST(request: Request) {
       qtype: q.qtype,
       points: q.points,
       answerCount: q.answerCount,
+      metadata: q.metadata,
     })),
   };
   const sourceHash = createHash("sha256").update(markdown, "utf8").digest("hex");
@@ -200,16 +202,24 @@ export async function POST(request: Request) {
     source: q.source,
     body: q.body,
     rubric: q.rubric,
+    metadata: q.metadata,
   }));
 
   let questionInsert = await db.from("exam_questions").insert(questionRows);
   let rubricSaved = true;
+  let metadataSaved = true;
+  if (questionInsert.error && questionInsert.error.message.includes("metadata")) {
+    metadataSaved = false;
+    questionInsert = await db
+      .from("exam_questions")
+      .insert(questionRows.map(({ metadata: _metadata, ...row }) => row));
+  }
   if (questionInsert.error && questionInsert.error.message.includes("rubric")) {
     // schema_v7.sql 실행 전에도 동기화 자체는 동작하게 한다.
     rubricSaved = false;
     questionInsert = await db
       .from("exam_questions")
-      .insert(questionRows.map(({ rubric: _rubric, ...row }) => row));
+      .insert(questionRows.map(({ rubric: _rubric, metadata: _metadata, ...row }) => row));
   }
   if (questionInsert.error) {
     await db.from("exams").delete().eq("id", exam.id);
@@ -247,6 +257,7 @@ export async function POST(request: Request) {
     examId: Number(exam.id),
     deadlineSaved,
     rubricSaved,
+    metadataSaved,
     savedSections,
     ...summary,
   });
@@ -278,6 +289,7 @@ async function updateExistingExam(
       source: string;
       body: string;
       rubric: string;
+      metadata: QuestionMetadata;
     }[];
   },
 ): Promise<{
@@ -285,6 +297,7 @@ async function updateExistingExam(
   regraded: number;
   deadlineSaved: boolean;
   rubricSaved: boolean;
+  metadataSaved: boolean;
   savedSections: { id: number; name: string; startNumber: number; endNumber: number }[];
 }> {
   const { data: oldRows } = await db
@@ -294,6 +307,7 @@ async function updateExistingExam(
     .order("number", { ascending: true });
   const oldByNumber = new Map((oldRows ?? []).map((q) => [Number(q.number), q]));
   let rubricSaved = true;
+  let metadataSaved = true;
 
   for (const q of args.questions) {
     const row: Record<string, unknown> = {
@@ -308,14 +322,22 @@ async function updateExistingExam(
       source: q.source,
       body: q.body,
       rubric: q.rubric,
+      metadata: q.metadata,
     };
     const old = oldByNumber.get(q.number);
     let result = old
       ? await db.from("exam_questions").update(row).eq("id", old.id)
       : await db.from("exam_questions").insert(row);
+    if (result.error && result.error.message.includes("metadata")) {
+      metadataSaved = false;
+      const { metadata: _metadata, ...withoutMetadata } = row;
+      result = old
+        ? await db.from("exam_questions").update(withoutMetadata).eq("id", old.id)
+        : await db.from("exam_questions").insert(withoutMetadata);
+    }
     if (result.error && result.error.message.includes("rubric")) {
       rubricSaved = false;
-      const { rubric: _rubric, ...withoutRubric } = row;
+      const { rubric: _rubric, metadata: _metadata, ...withoutRubric } = row;
       result = old
         ? await db.from("exam_questions").update(withoutRubric).eq("id", old.id)
         : await db.from("exam_questions").insert(withoutRubric);
@@ -381,5 +403,5 @@ async function updateExistingExam(
       points: Number(q.points),
     })),
   );
-  return { examId, regraded: regraded.submissionCount, deadlineSaved, rubricSaved, savedSections };
+  return { examId, regraded: regraded.submissionCount, deadlineSaved, rubricSaved, metadataSaved, savedSections };
 }

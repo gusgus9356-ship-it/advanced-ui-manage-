@@ -29,7 +29,7 @@ assert.equal(stats.typeRates[0].rate, 50);
 const fallback = fallbackWeaknessAnalysis(stats);
 assert.equal(fallback.weaknesses[0].title, "빈칸 유형");
 assert.ok(fallback.weaknesses[0].evidence[0].includes("DAY 01"));
-assert.ok(fallback.basisNote.includes("통계 기반"));
+assert.ok(fallback.basisNote.includes("유형별 판단 기준"));
 assert.ok(!fallback.parentSummary.includes("정답 3"));
 for (const head of ["[현재 진도]", "[강점]", "[보완할 점과 근거]", "[다음 학습 처방]", "[학부모 안내]"]) {
   assert.ok(fallback.report.includes(head), head);
@@ -40,9 +40,25 @@ const small = fallbackWeaknessAnalysis(buildWeaknessStats(items.slice(0, 5)));
 assert.equal(small.insufficientData, true);
 assert.ok(small.parentSummary.includes("기록이 적어"));
 
-const prompt = weaknessPrompt(stats, "student-anon");
+const metaItems = items.map((item) => ({
+  ...item,
+  hasMetadata: true,
+  metadata: {
+    skill: "빈칸 대상과 부정어 확인",
+    trap: "not 놓치기",
+    behaviorPattern: "주제문 미확인",
+    reviewPoint: "선지를 가리고 자기 말로 채우기",
+  },
+}));
+const metaFallback = fallbackWeaknessAnalysis(buildWeaknessStats(metaItems));
+assert.ok(metaFallback.weaknesses[0].title.includes("주제문 미확인"));
+assert.ok(metaFallback.prescription.retry[0].includes("자기 말로 채우기"));
+
+const prompt = weaknessPrompt(buildWeaknessStats(metaItems), "student-anon");
 assert.ok(prompt.includes("student-anon"));
 assert.ok(prompt.includes("ENGRAM 빈칸 UNIT 04 DAY 01"));
+assert.ok(prompt.includes("오답함정=not 놓치기"));
+assert.ok(prompt.includes("행동 패턴으로 진단"));
 assert.ok(!prompt.includes("권성현"));
 
 const parsed = parseWeaknessAnalysis(

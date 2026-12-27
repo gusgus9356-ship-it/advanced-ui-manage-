@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { checkPipelineSyncSecret } from "@/lib/server/auth";
 import { jsonError, readJson, requireTeacher } from "@/lib/server/http";
 import { selectSections } from "@/lib/server/sections";
+import { deriveQuestionMetadata, hasQuestionMetadata } from "@/lib/server/question-metadata";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 import {
   buildWeaknessStats,
@@ -93,8 +94,14 @@ export async function POST(request: Request) {
   const questionIds = [...new Set((answers ?? []).map((a) => Number(a.question_id)))];
   let questionsQuery = await db
     .from("exam_questions")
-    .select("id,number,label,kind,answer,qtype,points,difficulty,source")
+    .select("id,number,label,kind,answer,qtype,points,difficulty,source,metadata")
     .in("id", questionIds);
+  if (questionsQuery.error) {
+    questionsQuery = (await db
+      .from("exam_questions")
+      .select("id,number,label,kind,answer,qtype,points,difficulty,source")
+      .in("id", questionIds)) as typeof questionsQuery;
+  }
   if (questionsQuery.error) {
     questionsQuery = (await db
       .from("exam_questions")
@@ -110,9 +117,19 @@ export async function POST(request: Request) {
     const submission = submissionById.get(Number(answer.submission_id));
     const question = questionById.get(Number(answer.question_id));
     if (!submission || !question) continue;
+    const examName = examTitle.get(Number(submission.exam_id)) ?? "회차";
+    const dayName = submission.section_id ? sectionName.get(Number(submission.section_id)) ?? "" : "";
+    const metadata = deriveQuestionMetadata({
+      examTitle: examName,
+      sectionName: dayName,
+      qtype: String(question.qtype ?? ""),
+      difficulty: question.difficulty ? String(question.difficulty) : undefined,
+      source: question.source ? String(question.source) : undefined,
+      metadata: question.metadata,
+    });
     items.push({
-      examTitle: examTitle.get(Number(submission.exam_id)) ?? "회차",
-      sectionName: submission.section_id ? sectionName.get(Number(submission.section_id)) ?? "" : "",
+      examTitle: examName,
+      sectionName: dayName,
       submittedAt: String(submission.submitted_at ?? ""),
       number: Number(question.number ?? 0),
       label: String(question.label ?? question.number ?? ""),
@@ -124,9 +141,10 @@ export async function POST(request: Request) {
       needsReview: Boolean(answer.needs_review),
       myAnswer: String(answer.answer ?? ""),
       correctAnswer: String(question.answer ?? ""),
-      difficulty: question.difficulty ? String(question.difficulty) : undefined,
+      difficulty: metadata.difficultyLevel,
       source: question.source ? String(question.source) : undefined,
-      hasMetadata: Boolean(question.difficulty || question.source),
+      metadata,
+      hasMetadata: hasQuestionMetadata(metadata),
     });
   }
   items.sort((a, b) => a.submittedAt.localeCompare(b.submittedAt) || a.number - b.number);

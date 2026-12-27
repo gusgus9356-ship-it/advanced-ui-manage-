@@ -1,4 +1,5 @@
 import { normalizeObjectiveAnswer, normalizeQtype } from "./grading";
+import { normalizeQuestionMetadata, type QuestionMetadata } from "./question-metadata";
 
 /**
  * english-exam-bot verified markdown 파서.
@@ -22,6 +23,7 @@ export interface ParsedVerifiedQuestion {
   difficulty: string;
   body: string;
   rubric: string;
+  metadata: QuestionMetadata;
 }
 
 export interface ParsedVerifiedExam {
@@ -43,6 +45,7 @@ interface MutableQuestion {
   difficulty: string;
   body: string;
   rubric: string;
+  metadata: QuestionMetadata;
   order: number;
 }
 
@@ -164,6 +167,7 @@ export function parseVerifiedMarkdown(markdown: string, fallbackTitle = ""): Par
       difficulty: "평범",
       body: "",
       rubric: "",
+      metadata: {},
       // 해설 헤더를 정답표보다 먼저 읽어도 실제 문항 번호 순서를 유지한다.
       order: labelOrder(label, kind),
     };
@@ -249,6 +253,14 @@ export function parseVerifiedMarkdown(markdown: string, fallbackTitle = ""): Par
     source: ["출처"],
     points: ["배점", "점수"],
     difficulty: ["난이도"],
+    topic: ["주제", "소재", "주제소재"],
+    coreLogic: ["핵심논리", "논리"],
+    evidenceClue: ["정답근거", "근거단서", "정답단서"],
+    trap: ["오답함정", "함정"],
+    skill: ["요구기술", "기술", "풀이기술"],
+    expectedMinutes: ["예상풀이시간", "풀이시간"],
+    reviewPoint: ["재학습포인트", "복습포인트"],
+    behaviorPattern: ["행동패턴", "오답패턴"],
   };
   for (const rawLine of answerSection.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -303,6 +315,40 @@ export function parseVerifiedMarkdown(markdown: string, fallbackTitle = ""): Par
     const difficultyCell =
       columns.difficulty === undefined ? "" : (cells[columns.difficulty] ?? "");
     if (difficultyCell) entry.difficulty = difficultyCell;
+    const metaCell = (field: string) => columns[field] === undefined ? "" : (cells[columns[field]] ?? "");
+    entry.metadata = normalizeQuestionMetadata({
+      ...entry.metadata,
+      topic: metaCell("topic") || entry.metadata.topic,
+      coreLogic: metaCell("coreLogic") || entry.metadata.coreLogic,
+      evidenceClue: metaCell("evidenceClue") || entry.metadata.evidenceClue,
+      trap: metaCell("trap") || entry.metadata.trap,
+      skill: metaCell("skill") || entry.metadata.skill,
+      difficultyLevel: difficultyCell || entry.metadata.difficultyLevel,
+      expectedMinutes: Number(metaCell("expectedMinutes").match(/[\d.]+/)?.[0]) || entry.metadata.expectedMinutes,
+      reviewPoint: metaCell("reviewPoint") || entry.metadata.reviewPoint,
+      behaviorPattern: metaCell("behaviorPattern") || entry.metadata.behaviorPattern,
+    });
+  }
+
+  // 5) 해설 본문의 구조화 메타데이터 줄. 해설 전체를 복제하지 않고 필드만 저장한다.
+  const metadataLabels: Record<string, keyof QuestionMetadata> = {
+    "주제": "topic", "소재": "topic", "핵심 논리": "coreLogic", "핵심논리": "coreLogic",
+    "정답 근거": "evidenceClue", "근거 단서": "evidenceClue", "오답 함정": "trap", "함정": "trap",
+    "요구 기술": "skill", "풀이 포인트": "reviewPoint", "재학습 포인트": "reviewPoint",
+    "행동 패턴": "behaviorPattern", "오답 패턴": "behaviorPattern",
+  };
+  let currentLabel = "";
+  for (const rawLine of answerSection.split(/\r?\n/)) {
+    const line = rawLine.trim().replace(/^[-*]\s*/, "");
+    const head = line.match(/^(?:#{2,4}\s*)?(\d+)\s*(?:번|\.)(?:\s|$)/);
+    if (head && questions.has(head[1])) currentLabel = head[1];
+    if (!currentLabel) continue;
+    const field = line.match(/^([^:：]{2,12})\s*[:：]\s*(.+)$/);
+    if (!field) continue;
+    const key = metadataLabels[field[1].trim()];
+    if (!key) continue;
+    const entry = questions.get(currentLabel);
+    if (entry) entry.metadata = normalizeQuestionMetadata({ ...entry.metadata, [key]: field[2] });
   }
 
   if (questions.size === 0) {
@@ -368,6 +414,7 @@ export function parseVerifiedMarkdown(markdown: string, fallbackTitle = ""): Par
       difficulty: entry.difficulty || "평범",
       body: entry.body,
       rubric: entry.rubric,
+      metadata: normalizeQuestionMetadata({ difficultyLevel: entry.difficulty, ...entry.metadata }),
     } satisfies ParsedVerifiedQuestion;
   });
 

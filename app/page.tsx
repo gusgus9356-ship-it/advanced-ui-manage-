@@ -3018,130 +3018,90 @@ function StudentMode({
             <div className="progress-track">
               <div className="progress-fill" style={{ width: `${exam.questions.length ? (answeredCount / exam.questions.length) * 100 : 0}%` }} />
             </div>
-            <div className="q-grid">
-              {exam.questions.map((q, i) => {
+            {selectionNotice && <div className="warn">{selectionNotice}</div>}
+            <div className="omr-sheet" aria-label="OMR 답안지">
+              <div className="omr-head">
+                <span>문항</span>
+                <span>①</span><span>②</span><span>③</span><span>④</span><span>⑤</span>
+                <span>상태</span>
+              </div>
+              {exam.questions.filter((q) => q.kind !== "서답형").map((q) => {
+                const required = Math.max(1, q.answerCount || 1);
+                const selected = objectiveSelections(answers[q.id]);
                 const complete = isQuestionComplete(q, answers);
-                const selectedCount = q.kind === "객관식" ? objectiveSelections(answers[q.id]).length : 0;
-                const multi = q.kind === "객관식" && (q.answerCount || 1) > 1;
+                const missing = confirming && !complete;
                 return (
-                  <button
-                    key={q.id}
-                    className={`q-chip ${q.kind === "서답형" ? "written" : ""} ${complete ? "answered" : ""} ${current === i ? "current" : ""}`}
-                    aria-label={`${q.label}번 ${q.kind === "서답형" ? "서술형" : multi ? `복수 정답 ${q.answerCount}개 선택` : "객관식"}${complete ? ", 답함" : selectedCount > 0 ? `, ${selectedCount}개 선택 중` : ", 미응답"}`}
-                    onClick={() => {
-                      setCurrent(i);
-                      setSelectionNotice("");
-                    }}
-                  >
-                    {q.label}
-                    {q.kind === "서답형" && <span className="q-kind">서술</span>}
-                    {multi && <span className="q-kind">{q.answerCount}개</span>}
-                  </button>
+                  <div key={q.id} className={`omr-row ${complete ? "complete" : ""} ${missing ? "missing" : ""}`}>
+                    <div className="omr-number">
+                      <b>{q.label}</b>
+                      {required > 1 && <small>{required}개 선택</small>}
+                    </div>
+                    {[1, 2, 3, 4, 5].map((n) => {
+                      const isSelected = selected.includes(n);
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          disabled={readOnly}
+                          aria-pressed={isSelected}
+                          aria-label={`${q.label}번 ${n}번 선택지${required > 1 ? `, 정답 ${required}개 중 ${selected.length}개 선택됨` : ""}`}
+                          className={`omr-bubble ${isSelected ? "selected" : ""}`}
+                          onClick={() => {
+                            let nextSelected: number[];
+                            if (required === 1) {
+                              nextSelected = isSelected ? [] : [n];
+                            } else if (isSelected) {
+                              nextSelected = selected.filter((value) => value !== n);
+                            } else if (selected.length >= required) {
+                              setSelectionNotice(`${q.label}번은 이미 ${required}개를 골랐어요. 바꾸려면 먼저 고른 답 하나를 눌러 해제하세요.`);
+                              return;
+                            } else {
+                              nextSelected = [...selected, n].sort((a, b) => a - b);
+                            }
+                            setAnswers((prev) => ({ ...prev, [q.id]: nextSelected.join("") }));
+                            setConfirming(false);
+                            setSelectionNotice("");
+                          }}
+                        >
+                          <span>{n}</span>
+                        </button>
+                      );
+                    })}
+                    <div className={`omr-state ${complete ? "done" : missing ? "missing" : ""}`}>
+                      {complete ? "완료" : selected.length > 0 ? `${selected.length}/${required}` : missing ? "미입력" : "대기"}
+                    </div>
+                  </div>
                 );
               })}
             </div>
-            {(exam.questions.some((q) => q.kind === "서답형") ||
-              exam.questions.some((q) => q.kind === "객관식" && (q.answerCount || 1) > 1)) && (
-              <p className="q-legend">
-                {exam.questions.some((q) => q.kind === "서답형") &&
-                  "「서술」 표시 문항은 직접 써서 답해요. 제출 후 선생님 확인을 거쳐 점수가 반영돼요. "}
-                {exam.questions.some((q) => q.kind === "객관식" && (q.answerCount || 1) > 1) &&
-                  "「2개」처럼 표시된 문항은 정답을 표시된 개수만큼 모두 골라야 해요."}
-              </p>
-            )}
-            {exam.questions[current] && (
-              <div className="q-card">
-                <div className="q-card-head">
-                  <h2>
-                    {exam.questions[current].label}번{" "}
-                    <span className={`kind-badge ${exam.questions[current].kind === "서답형" ? "written" : ""}`}>
-                      {exam.questions[current].kind === "서답형"
-                        ? "서술형"
-                        : (exam.questions[current].answerCount || 1) > 1
-                          ? `복수 정답 · ${exam.questions[current].answerCount}개 선택`
-                          : "객관식"}
-                    </span>
-                  </h2>
-                  <p>
-                    {exam.questions[current].kind === "서답형"
-                      ? "답을 직접 써 주세요"
-                      : (exam.questions[current].answerCount || 1) > 1
-                        ? `정답 ${exam.questions[current].answerCount}개를 모두 선택해 주세요 · 현재 ${objectiveSelections(answers[exam.questions[current].id]).length}개 선택`
-                        : "정답을 선택해 주세요"}
-                    {" · "}{exam.questions[current].points}점
-                  </p>
-                </div>
-                {selectionNotice && <div className="warn">{selectionNotice}</div>}
-                {exam.questions[current].kind === "서답형" && (
-                  <textarea
-                    className="written-input"
-                    rows={4}
-                    readOnly={readOnly}
-                    value={answers[exam.questions[current].id] ?? ""}
-                    onChange={(e) => {
-                      const qid = exam.questions[current].id;
-                      setAnswers((prev) => ({ ...prev, [qid]: e.target.value }));
-                      setConfirming(false);
-                      setSelectionNotice("");
-                    }}
-                    placeholder="여기에 답을 써 주세요. 철자와 띄어쓰기를 확인하세요."
-                  />
-                )}
-                {exam.questions[current].kind === "서답형" && (
-                  <p className="written-note">서술형은 제출 후 선생님이 확인해서 점수를 반영해요. 바로 채점되지 않을 수 있어요.</p>
-                )}
-                {exam.questions[current].kind !== "서답형" &&
-                  [1, 2, 3, 4, 5].map((n) => {
-                    const q = exam.questions[current];
-                    const required = Math.max(1, q.answerCount || 1);
-                    const selected = objectiveSelections(answers[q.id]);
-                    const isSelected = selected.includes(n);
-                    return (
-                      <button
-                        key={n}
-                        disabled={readOnly}
-                        aria-pressed={isSelected}
-                        aria-label={`${n}번 선택지${required > 1 ? `, 정답 ${required}개 중 ${selected.length}개 선택됨` : ""}`}
-                        className={`option ${isSelected ? "selected" : ""}`}
-                        onClick={() => {
-                          let nextSelected: number[];
-                          if (required === 1) {
-                            nextSelected = [n];
-                          } else if (isSelected) {
-                            nextSelected = selected.filter((value) => value !== n);
-                          } else if (selected.length >= required) {
-                            setSelectionNotice(
-                              `이미 ${required}개를 골랐어요. 바꾸려면 먼저 고른 답 하나를 눌러 해제하세요.`,
-                            );
-                            return;
-                          } else {
-                            nextSelected = [...selected, n].sort((a, b) => a - b);
-                          }
-                          const nextAnswers = { ...answers, [q.id]: nextSelected.join("") };
-                          setAnswers(nextAnswers);
-                          setConfirming(false);
-                          setSelectionNotice("");
-                          if (nextSelected.length === required) {
-                            const next = exam.questions.findIndex(
-                              (qq, i) => i > current && !isQuestionComplete(qq, nextAnswers),
-                            );
-                            if (next !== -1) setCurrent(next);
-                            else if (current < exam.questions.length - 1) setCurrent(current + 1);
-                          }
-                        }}
-                      >
-                        <span>{"①②③④⑤"[n - 1]}</span>
-                        <span className="radio" />
-                      </button>
-                    );
-                  })}
+            {exam.questions.some((q) => q.kind === "서답형") && (
+              <div className="written-section">
+                <h3>서술형 답안</h3>
+                {exam.questions.filter((q) => q.kind === "서답형").map((q) => (
+                  <label key={q.id} className={`written-row ${confirming && !isQuestionComplete(q, answers) ? "missing" : ""}`}>
+                    <span>{q.label}번 · {q.points}점{confirming && !isQuestionComplete(q, answers) ? " · 미입력" : ""}</span>
+                    <textarea
+                      className="written-input"
+                      rows={4}
+                      readOnly={readOnly}
+                      value={answers[q.id] ?? ""}
+                      onChange={(e) => {
+                        setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }));
+                        setConfirming(false);
+                        setSelectionNotice("");
+                      }}
+                      placeholder="여기에 답을 써 주세요. 철자와 띄어쓰기를 확인하세요."
+                    />
+                  </label>
+                ))}
+                <p className="written-note">서술형은 제출 후 선생님이 확인해서 점수를 반영해요. 바로 채점되지 않을 수 있어요.</p>
               </div>
             )}
             <div className="submit-dock">
               {error && <div className="warn">{error}</div>}
               {unanswered > 0 && confirming && (
                 <div className="warn">
-                  <span className="warn-icon">!</span> 아직 답하지 않은 문항이 {unanswered}개 있어요.
+                  <span className="warn-icon">!</span> 미입력 문항: {exam.questions.filter((q) => !isQuestionComplete(q, answers)).map((q) => `${q.label}번`).join(", ")}
                   <button
                     className="warn-jump"
                     onClick={() => {

@@ -1,3 +1,5 @@
+import type { QuestionMetadata } from "./question-metadata";
+
 export interface WeaknessItemInput {
   examTitle: string;
   sectionName: string;
@@ -14,6 +16,7 @@ export interface WeaknessItemInput {
   correctAnswer: string;
   difficulty?: string;
   source?: string;
+  metadata?: QuestionMetadata;
   hasMetadata: boolean;
 }
 
@@ -123,11 +126,21 @@ export function fallbackWeaknessAnalysis(stats: WeaknessStats): WeaknessAnalysis
   const weakTypes = stats.typeRates.filter((t) => t.wrongLabels.length > 0).slice(0, 3);
   const strongTypes = [...stats.typeRates].filter((t) => t.total >= 2).sort((a, b) => b.rate - a.rate).slice(0, 2);
   const weakestSection = [...stats.sectionRates].sort((a, b) => a.rate - b.rate)[0];
-  const weaknesses = weakTypes.map((t) => ({
-    title: `${t.qtype} 유형`,
-    evidence: t.wrongLabels.slice(0, 8),
-    reason: `${t.total}문항 중 정답률 ${t.rate}%로, 같은 유형 오답이 반복됐습니다.`,
-  }));
+  const weaknesses = weakTypes.map((t) => {
+    const wrongs = stats.wrongs.filter((w) => (w.qtype || "기타") === t.qtype);
+    const pattern = wrongs.find((w) => w.metadata?.behaviorPattern)?.metadata?.behaviorPattern;
+    const trap = wrongs.find((w) => w.metadata?.trap)?.metadata?.trap;
+    const skill = wrongs.find((w) => w.metadata?.skill)?.metadata?.skill;
+    return {
+      title: pattern ? `${t.qtype}: ${pattern}` : `${t.qtype} 유형`,
+      evidence: t.wrongLabels.slice(0, 8),
+      reason: [
+        `${t.total}문항 중 정답률 ${t.rate}%로 같은 유형 오답이 반복됐습니다.`,
+        skill ? `요구 기술은 ${skill}입니다.` : "",
+        trap ? `주의할 함정은 ${trap}입니다.` : "",
+      ].filter(Boolean).join(" "),
+    };
+  });
   if (weaknesses.length === 0 && stats.sampleSize > 0) {
     weaknesses.push({
       title: "뚜렷한 반복 약점 없음",
@@ -136,7 +149,10 @@ export function fallbackWeaknessAnalysis(stats: WeaknessStats): WeaknessAnalysis
     });
   }
   const retry = [
-    ...weakTypes.map((t) => `${t.qtype} 유형 오답 문항 다시 풀기`),
+    ...weakTypes.map((t) => {
+      const review = stats.wrongs.find((w) => (w.qtype || "기타") === t.qtype && w.metadata?.reviewPoint)?.metadata?.reviewPoint;
+      return review ? `${t.qtype} 오답 재풀이: ${review}` : `${t.qtype} 유형 오답 문항 다시 풀기`;
+    }),
     ...(weakestSection && weakestSection.rate < 80 ? [`${weakestSection.scope} 다시 풀기`] : []),
   ].slice(0, 4);
   const parentSummary = insufficientData
@@ -159,7 +175,7 @@ export function fallbackWeaknessAnalysis(stats: WeaknessStats): WeaknessAnalysis
     basisNote: [
       insufficientData ? "제출 10문항 미만이라 판단 보류·표본 부족입니다." : "",
       stats.metadataLimited
-        ? "문항 해설 본문이 저장돼 있지 않아 유형·DAY·정답률 통계 기반 분석으로 제한됩니다."
+        ? "일부 문항 메타데이터가 없어 유형·DAY·정답률 통계와 유형별 판단 기준을 함께 사용했습니다."
         : "저장된 문항 메타데이터와 제출 통계를 함께 사용했습니다.",
     ].filter(Boolean).join(" "),
   };
@@ -177,6 +193,15 @@ export function weaknessPrompt(stats: WeaknessStats, anonymousId: string): strin
       `획득=${w.earned}`,
       w.difficulty ? `난이도=${w.difficulty}` : "",
       w.source ? `출처=${w.source}` : "",
+      w.metadata?.topic ? `주제=${w.metadata.topic}` : "",
+      w.metadata?.coreLogic ? `핵심논리=${w.metadata.coreLogic}` : "",
+      w.metadata?.evidenceClue ? `정답근거단서=${w.metadata.evidenceClue}` : "",
+      w.metadata?.trap ? `오답함정=${w.metadata.trap}` : "",
+      w.metadata?.skill ? `요구기술=${w.metadata.skill}` : "",
+      w.metadata?.difficultyLevel ? `난이도단계=${w.metadata.difficultyLevel}` : "",
+      w.metadata?.expectedMinutes ? `예상풀이시간=${w.metadata.expectedMinutes}분` : "",
+      w.metadata?.reviewPoint ? `재학습포인트=${w.metadata.reviewPoint}` : "",
+      w.metadata?.behaviorPattern ? `의심행동패턴=${w.metadata.behaviorPattern}` : "",
       `제출=${w.submittedAt}`,
     ].filter(Boolean).join(" | "),
   );
@@ -186,10 +211,13 @@ export function weaknessPrompt(stats: WeaknessStats, anonymousId: string): strin
     "반드시 JSON 객체 하나만 출력하라. 마크다운 코드블록 금지.",
     '형식: {"weaknesses":[{"title":"...","evidence":["회차 DAY 문항번호"],"reason":"..."}],"strengths":["..."],"prescription":{"retry":["..."],"checkQuestions":["..."]},"parentSummary":"정답을 포함하지 않은 한 줄","report":"학부모에게 보낼 리포트 본문"}',
     "약점은 최대 3개, 강점은 1~2개. 근거에는 실제 틀린 문항 번호를 넣어라.",
+    "약점 제목은 유형명만 쓰지 말고 학생의 행동 패턴으로 진단하라. 예: 연결어만 보고 삽입 위치 선택, 비유를 문자 그대로 해석, 주제문 미확인, 부정어 누락.",
+    "각 약점 reason에는 어떤 단서를 놓쳤는지, 어떤 함정에 걸렸을 가능성이 큰지, 메타데이터의 요구 기술과 어떻게 연결되는지 구체적으로 써라. 단, 학생 답만으로 확정할 수 없는 심리·과정은 가능성으로 표현하라.",
+    "처방 retry에는 다시 풀 DAY/유형과 재학습 포인트를 함께 쓰고, checkQuestions에는 학생이 근거를 말하게 하는 질문을 넣어라.",
     "report는 학부모에게 보낼 한국어 리포트 본문으로, [현재 진도] [강점] [보완할 점과 근거] [다음 학습 처방] [학부모 안내] 다섯 구획을 순서대로 포함하라. 각 구획은 1~3문장 또는 짧은 목록으로 쓰고, 위 분석 내용과 어긋나지 않게 하라.",
     "report와 parentSummary에는 정답 번호를 쓰지 마라. 과장, 등급·합격 보장, 적중 보장 표현을 쓰지 마라.",
     stats.sampleSize < 10 ? "표본이 10문항 미만이므로 약점을 단정하지 말고 판단 보류를 reason과 parentSummary에 명시하라." : "",
-    stats.metadataLimited ? "문항 해설 본문이 없으므로 통계 기반 판단임을 reason에 반영하라." : "",
+    stats.metadataLimited ? "일부 문항 메타데이터가 없으므로 확인 가능한 범위에서만 행동 패턴을 추정하고 그 한계를 reason에 반영하라." : "문항 메타데이터가 제공됐으므로 주제·단서·함정·요구 기술을 근거로 행동 패턴을 진단하라.",
     "",
     `익명ID: ${anonymousId}`,
     `표본: 제출 ${stats.submissionCount}건, 문항 ${stats.sampleSize}개, 오답 ${stats.wrongs.length}개`,

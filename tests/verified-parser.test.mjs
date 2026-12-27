@@ -199,4 +199,26 @@ for (const partialOrExcess of ["2", "5", "235", ""]) {
   assert.equal(graded.details[0].is_correct, false);
 }
 
+const withMetadata = parseVerifiedMarkdown(`# 메타데이터 회차
+
+## 문제
+
+1. 첫째 문제
+
+## 정답 및 해설
+
+| 번호 | 정답 | 유형 | 배점 | 주제 | 오답 함정 | 요구 기술 |
+|---|---|---|---|---|---|---|
+| 1 | 3 | 빈칸 | 3 | 습관 형성 | not 놓치기 | 부정어 확인 |
+
+1번 해설
+- 핵심 논리: 작은 반복이 자동화를 만든다
+- 정답 근거: In short 뒤 재진술
+- 재학습 포인트: 선지를 가리고 자기 말로 채우기
+`);
+assert.equal(withMetadata.questions[0].metadata.topic, "습관 형성");
+assert.equal(withMetadata.questions[0].metadata.trap, "not 놓치기");
+assert.equal(withMetadata.questions[0].metadata.coreLogic, "작은 반복이 자동화를 만든다");
+assert.equal(withMetadata.questions[0].metadata.reviewPoint, "선지를 가리고 자기 말로 채우기");
+
 console.log("verified parser tests passed");

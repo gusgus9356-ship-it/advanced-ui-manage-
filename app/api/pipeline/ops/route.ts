@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { checkPipelineSyncSecret, validateLoginId } from "@/lib/server/auth";
 import { jsonError, readJson } from "@/lib/server/http";
 import { selectSections } from "@/lib/server/sections";
+import { deriveQuestionMetadata } from "@/lib/server/question-metadata";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 
 export const dynamic = "force-dynamic";
@@ -113,6 +114,53 @@ export async function POST(request: Request) {
         isOpen: Boolean(section.is_open),
       })),
     });
+  }
+
+  if (action === "fill-engram-metadata") {
+    const { data: exams, error } = await db
+      .from("exams")
+      .select("id,title")
+      .ilike("title", "ENGRAM UNIT%")
+      .order("id", { ascending: true });
+    if (error) return jsonError(`회차 조회 실패: ${error.message}`, 500);
+    if (!exams || exams.length !== 4) return jsonError(`ENGRAM UNIT 회차가 4개가 아닙니다: ${exams?.length ?? 0}개`, 409);
+    const { sections } = await selectSections(db, exams.map((e) => Number(e.id))).catch(() => ({ sections: [], available: false }));
+    let updated = 0;
+    for (const exam of exams) {
+      const { data: questions, error: qError } = await db
+        .from("exam_questions")
+        .select("id,number,qtype,difficulty,source,metadata")
+        .eq("exam_id", exam.id)
+        .order("number", { ascending: true });
+      if (qError) {
+        return jsonError(
+          qError.message.includes("metadata")
+            ? "schema_v10.sql 실행 후 ENGRAM 메타데이터를 저장할 수 있습니다. 실행 전에도 분석 프롬프트에는 기본 메타데이터가 반영됩니다."
+            : `문항 조회 실패: ${qError.message}`,
+          409,
+        );
+      }
+      for (const q of questions ?? []) {
+        const section = sections.find(
+          (sec) => sec.examId === Number(exam.id) && Number(q.number) >= sec.startNumber && Number(q.number) <= sec.endNumber,
+        );
+        const metadata = deriveQuestionMetadata({
+          examTitle: String(exam.title),
+          sectionName: section?.name ?? "",
+          qtype: String(q.qtype ?? ""),
+          difficulty: q.difficulty ? String(q.difficulty) : undefined,
+          source: q.source ? String(q.source) : undefined,
+          metadata: q.metadata,
+        });
+        const result = await db
+          .from("exam_questions")
+          .update({ metadata, difficulty: metadata.difficultyLevel ?? q.difficulty })
+          .eq("id", q.id);
+        if (result.error) return jsonError(`메타데이터 저장 실패: ${result.error.message}`, 500);
+        updated += 1;
+      }
+    }
+    return NextResponse.json({ ok: true, updated, exams: exams.length });
   }
 
   if (action === "create-test-student") {
