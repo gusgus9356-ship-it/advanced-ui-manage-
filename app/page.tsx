@@ -3413,6 +3413,7 @@ function ParentMode({
   const [view, setView] = useState<ParentViewData | null>(null);
   const [copied, setCopied] = useState(false);
   const [showAllSubmissions, setShowAllSubmissions] = useState(false);
+  const [parentTab, setParentTab] = useState<"progress" | "homework" | "results">("progress");
 
   const loadView = useCallback(async () => {
     const body = await fetchJson("/api/parent/me");
@@ -3582,7 +3583,53 @@ function ParentMode({
           );
         })()}
 
-        {child.engramProgress && level && (
+        <div className="parent-tabs" role="tablist" aria-label="학부모 메뉴">
+          {([
+            ["progress", "진도"],
+            ["homework", "숙제"],
+            ["results", "결과"],
+          ] as const).map(([key, label]) => (
+            <button
+              key={key}
+              role="tab"
+              aria-selected={parentTab === key}
+              className={`parent-tab ${parentTab === key ? "active" : ""}`}
+              onClick={() => setParentTab(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {parentTab === "progress" && child.engramProgress && (
+          <section className="card progress-hero">
+            <div className="progress-hero-top">
+              <div>
+                <small>ENGRAM 진도</small>
+                <b>{child.engramProgress.completed}<span>/{child.engramProgress.total} DAY</span></b>
+              </div>
+              <div className="progress-hero-current">
+                <small>지금 차례</small>
+                <b>{child.engramProgress.currentLabel.replace("ENGRAM ", "")}</b>
+              </div>
+            </div>
+            <div className="bar-track progress-track">
+              <span
+                className="bar-fill"
+                style={{
+                  display: "block",
+                  width: `${child.engramProgress.total ? Math.round((child.engramProgress.completed / child.engramProgress.total) * 100) : 0}%`,
+                  background: "var(--violet)",
+                }}
+              />
+            </div>
+            <p className="meta">
+              함축 → 순서 → 삽입 → 빈칸 순서로, 이전 DAY를 제출하면 다음 DAY가 열려요.
+            </p>
+          </section>
+        )}
+
+        {parentTab === "progress" && child.engramProgress && level && (
           <section className="card level-card">
             <div className="level-head">
               <div>
@@ -3633,6 +3680,8 @@ function ParentMode({
           </section>
         )}
 
+        {parentTab === "results" && (
+        <>
         <section className="banner parent-banner">
           <div className="banner-title">
             <h2><Icon name="users" size={20} /> {child.name} 학생 학습 리포트</h2>
@@ -3692,6 +3741,10 @@ function ParentMode({
           </section>
         </div>
 
+        </>
+        )}
+
+        {parentTab === "homework" && (
         <section className="card list-card">
           <h3 className="parent-section-title">최근 제출 회차</h3>
           {view.submissions.length === 0 ? (
@@ -3722,6 +3775,49 @@ function ParentMode({
           )}
         </section>
 
+        )}
+
+        {parentTab === "results" && (
+        <>
+        <section className="card list-card">
+          <h3 className="parent-section-title">DAY별 정답률 추이</h3>
+          {(() => {
+            const engramSubs = view.submissions.filter((sub) => sub.examTitle.includes("ENGRAM")).slice().reverse();
+            if (engramSubs.length === 0) return <p className="empty-note">첫 DAY를 제출하면 추이가 표시돼요.</p>;
+            return (
+              <div className="day-trend">
+                {engramSubs.map((sub) => {
+                  const rate = sub.maxScore ? Math.round((sub.score / sub.maxScore) * 100) : 0;
+                  return (
+                    <div className="day-trend-col" key={sub.id}>
+                      <b>{rate}%</b>
+                      <span className="day-trend-bar" style={{ height: `${Math.max(rate, 4)}%`, background: barColor(rate) }} />
+                      <small>{sub.sectionName || sub.examTitle.replace("ENGRAM ", "")}</small>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </section>
+
+        <section className="card list-card">
+          <h3 className="parent-section-title">오답노트</h3>
+          {view.wrongsByType.length === 0 ? (
+            <p className="empty-note">아직 틀린 문항이 없어요.</p>
+          ) : (
+            view.wrongsByType.map((group) => (
+              <div className="wrong-group" key={group.type}>
+                <b>{group.type} <span className="meta">{group.items.length}문항</span></b>
+                <div className="chips">
+                  {group.items.map((item, i) => <span className="chip chip-mild" key={`${item}-${i}`}>{item}</span>)}
+                </div>
+              </div>
+            ))
+          )}
+          <p className="empty-note">틀린 문항 번호만 표시해요. 정답은 수업에서 확인합니다.</p>
+        </section>
+
         <section className="card form-card">
           <div className="detail-head">
             <h3>선생님 리포트</h3>
@@ -3741,6 +3837,8 @@ function ParentMode({
           </div>
           <pre className="analysis-text">{view.report}</pre>
         </section>
+        </>
+        )}
       </div>
     </div>
   );

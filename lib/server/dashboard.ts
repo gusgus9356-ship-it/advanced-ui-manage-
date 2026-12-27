@@ -592,6 +592,7 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
 
   let submissions: ParentSubmission[];
   let openExams: ParentOpenExam[] = [];
+  let wrongsByType: ParentViewData["wrongsByType"] = [];
   if (data.mode === "live") {
     // 대시보드 제출 목록(최근 30건)에서 자르면 자녀 기록이 밀릴 수 있어 직접 조회한다.
     const db = getServiceClient();
@@ -631,6 +632,35 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
       needsReview: Boolean(r.needs_review),
       submittedAt: String(r.submitted_at),
     }));
+    // 오답노트: 유형별로 틀린 문항 번호만 묶는다 (정답 미포함).
+    if (submissions.length > 0) {
+      const { data: wrongAnswers } = await db
+        .from("submission_answers")
+        .select("submission_id,question_id")
+        .in("submission_id", submissions.map((sub) => sub.id))
+        .eq("is_correct", false);
+      const questionIds = [...new Set((wrongAnswers ?? []).map((a) => Number(a.question_id)))];
+      if (questionIds.length > 0) {
+        const { data: wrongQuestions } = await db
+          .from("exam_questions")
+          .select("id,label,number,qtype")
+          .in("id", questionIds);
+        const questionById = new Map((wrongQuestions ?? []).map((q) => [Number(q.id), q]));
+        const submissionById = new Map(submissions.map((sub) => [sub.id, sub]));
+        const grouped = new Map<string, string[]>();
+        for (const answer of wrongAnswers ?? []) {
+          const question = questionById.get(Number(answer.question_id));
+          const submission = submissionById.get(Number(answer.submission_id));
+          if (!question || !submission) continue;
+          const type = String(question.qtype || "기타");
+          const label = `${submission.examTitle.replace("ENGRAM ", "")}${submission.sectionName ? ` ${submission.sectionName}` : ""} ${String(question.label ?? question.number)}번`;
+          grouped.set(type, [...(grouped.get(type) ?? []), label]);
+        }
+        wrongsByType = [...grouped.entries()]
+          .map(([type, items]) => ({ type, items: items.slice(0, 30) }))
+          .sort((a, b) => b.items.length - a.items.length);
+      }
+    }
     // 자녀 학교 대상 열린 회차 + 마감일 (제출 여부 포함)
     const submittedAtByExam = new Map<number, string>();
     const submittedAtBySection = new Map<number, string>();
@@ -773,5 +803,6 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
     report,
     analysis: null, // 정답 노출 방지를 위해 학부모 응답에서 제외
     publishedSummary,
+    wrongsByType,
   };
 }

@@ -593,3 +593,28 @@ textarea.written-input { width: 100%; min-height: 108px; resize: vertical; line-
   .level-types { grid-template-columns: 1fr; }
   .level-type-head { flex-wrap: wrap; }
 }
+
+/* 학부모 탭·진도·추이·오답노트 */
+.parent-tabs { display: flex; gap: 6px; background: #eef1f4; border-radius: 14px; padding: 5px; margin-bottom: 16px; }
+.parent-tab { flex: 1; border: 0; background: transparent; border-radius: 10px; padding: 11px 8px; font: inherit; font-weight: 800; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.parent-tab.active { background: #fff; color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+.progress-hero { margin-bottom: 16px; }
+.progress-hero-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.progress-hero small { display: block; color: var(--muted); font-size: 13px; font-weight: 700; }
+.progress-hero-top > div > b { display: block; font-size: 44px; line-height: 1.1; margin-top: 4px; }
+.progress-hero-top > div > b span { font-size: 20px; color: var(--muted); font-weight: 700; }
+.progress-hero-current { text-align: right; }
+.progress-hero-current b { display: block; font-size: 19px; margin-top: 6px; word-break: keep-all; }
+.progress-track { height: 12px; margin: 16px 0 10px; }
+.day-trend { display: flex; align-items: flex-end; gap: 10px; min-height: 150px; padding-top: 8px; overflow-x: auto; }
+.day-trend-col { flex: 1 0 52px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; height: 150px; }
+.day-trend-col b { font-size: 13px; }
+.day-trend-bar { display: block; width: 100%; max-width: 44px; border-radius: 8px 8px 0 0; min-height: 6px; }
+.day-trend-col small { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.wrong-group { padding: 10px 0; border-bottom: 1px solid #f0f0f6; }
+.wrong-group:last-of-type { border-bottom: 0; }
+.wrong-group .chips { margin-top: 8px; }
+@media (max-width: 560px) {
+  .progress-hero-top > div > b { font-size: 36px; }
+  .progress-hero-current { text-align: left; }
+}
