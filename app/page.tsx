@@ -1314,6 +1314,7 @@ interface WeaknessAnalysisView {
   strengths: string[];
   prescription: { retry: string[]; checkQuestions: string[] };
   parentSummary: string;
+  report?: string;
   basisNote: string;
 }
 
@@ -1455,6 +1456,24 @@ function WeaknessPanel({
             {result.storageNote ? ` · ${result.storageNote}` : ""}
           </p>
           <pre className="analysis-text">{formatWeaknessAnalysis(result.analysis)}</pre>
+          <h4 style={{ margin: "18px 0 8px" }}>학부모 리포트</h4>
+          {result.analysis.report ? (
+            <>
+              <pre className="analysis-text">{result.analysis.report}</pre>
+              <button
+                className="ghost-btn"
+                style={{ marginTop: 10 }}
+                onClick={async () => { await navigator.clipboard.writeText(result.analysis.report ?? ""); }}
+              >
+                리포트 복사
+              </button>
+              <p className="meta" style={{ marginTop: 8 }}>
+                학부모 화면에는 위 &ldquo;학부모 요약 공개&rdquo;를 눌렀을 때 이 리포트와 한 줄 코멘트가 함께 표시돼요.
+              </p>
+            </>
+          ) : (
+            <p className="empty-note">이전 분석이라 리포트 본문이 없어요. 재생성을 누르면 리포트까지 새로 만들어요.</p>
+          )}
         </>
       )}
     </section>

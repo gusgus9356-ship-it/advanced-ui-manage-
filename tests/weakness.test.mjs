@@ -31,6 +31,10 @@ assert.equal(fallback.weaknesses[0].title, "빈칸 유형");
 assert.ok(fallback.weaknesses[0].evidence[0].includes("DAY 01"));
 assert.ok(fallback.basisNote.includes("통계 기반"));
 assert.ok(!fallback.parentSummary.includes("정답 3"));
+for (const head of ["[현재 진도]", "[강점]", "[보완할 점과 근거]", "[다음 학습 처방]", "[학부모 안내]"]) {
+  assert.ok(fallback.report.includes(head), head);
+}
+assert.ok(!fallback.report.includes("정답 3"));
 
 const small = fallbackWeaknessAnalysis(buildWeaknessStats(items.slice(0, 5)));
 assert.equal(small.insufficientData, true);
@@ -51,6 +55,7 @@ const parsed = parseWeaknessAnalysis(
   stats,
 );
 assert.equal(parsed.weaknesses[0].title, "빈칸 근거 찾기");
+assert.ok(parsed.report.includes("[현재 진도]"));
 assert.equal(parseWeaknessAnalysis("not json", stats), null);
 
 console.log("weakness tests passed");

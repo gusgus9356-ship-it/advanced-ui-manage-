@@ -534,6 +534,52 @@ export function parentReport(data: DashboardData, studentId: number): string {
   return lines.join("\n");
 }
 
+
+/** 최신 약점 분석(공개 여부 선택)의 학부모 리포트 본문과 요약을 가져온다. */
+export async function latestAnalysisReport(
+  studentId: number,
+  publishedOnly: boolean,
+): Promise<{ report: string; summary: string | null; source: string } | null> {
+  let query = getServiceClient()
+    .from("student_weakness_analyses")
+    .select("content,parent_summary,source")
+    .eq("student_id", studentId);
+  if (publishedOnly) query = query.eq("published", true);
+  const { data: row } = await query.order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (!row) return null;
+  const content = (row.content ?? {}) as { report?: unknown };
+  const report = typeof content.report === "string" ? content.report.trim() : "";
+  if (!report) return null;
+  return {
+    report,
+    summary: row.parent_summary ? String(row.parent_summary) : null,
+    source: String(row.source ?? "stats"),
+  };
+}
+
+function reportHeader(data: DashboardData, studentId: number): string {
+  const student = data.students.find((s) => s.id === studentId);
+  if (!student) return "";
+  return [`[${student.name} 영어 학습 리포트]`, student.school ? `${student.school} ${student.grade}`.trim() : ""]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * 선생님이 복사해 보낼 리포트. 최신 AI/통계 분석 본문이 있으면 그것을 쓰고,
+ * 없으면 통계 요약에 분석 실행 안내를 붙인다.
+ */
+export async function studentReportText(data: DashboardData, studentId: number): Promise<string> {
+  if (data.mode === "live") {
+    const latest = await latestAnalysisReport(studentId, false).catch(() => null);
+    if (latest) {
+      const basis = latest.source === "ai" ? "AI 약점 분석 기반 리포트입니다." : "통계 기반 분석 리포트입니다.";
+      return [reportHeader(data, studentId), "", latest.report, "", `(${basis})`].filter(Boolean).join("\n");
+    }
+  }
+  return `${parentReport(data, studentId)}\n\n(통계 기반 요약입니다. 학생 상세에서 AI 약점 분석을 실행하면 강점·약점·처방이 담긴 리포트로 바뀝니다.)`;
+}
+
 /**
  * 학부모 화면 데이터. 세션에 묶인 자녀 1명의 요약·최근 제출·리포트만 반환한다.
  * 다른 학생 데이터는 응답에 포함하지 않는다.
@@ -710,23 +756,21 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
     })),
   };
   let publishedSummary: string | null = null;
+  let report = `${parentReport(scoped, studentId)}\n\n(통계 기반 요약입니다. 선생님이 AI 약점 분석을 공개하면 강점·약점·처방이 담긴 리포트로 바뀝니다.)`;
   if (data.mode === "live") {
-    const { data: summaryRow } = await getServiceClient()
-      .from("student_weakness_analyses")
-      .select("parent_summary")
-      .eq("student_id", studentId)
-      .eq("published", true)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    publishedSummary = summaryRow?.parent_summary ? String(summaryRow.parent_summary) : null;
+    const published = await latestAnalysisReport(studentId, true).catch(() => null);
+    if (published) {
+      publishedSummary = published.summary;
+      const basis = published.source === "ai" ? "AI 약점 분석 기반 리포트입니다." : "통계 기반 분석 리포트입니다.";
+      report = [reportHeader(scoped, studentId), "", published.report, "", `(${basis})`].filter(Boolean).join("\n");
+    }
   }
   return {
     mode: data.mode,
     student: child,
     submissions,
     openExams,
-    report: parentReport(scoped, studentId),
+    report,
     analysis: null, // 정답 노출 방지를 위해 학부모 응답에서 제외
     publishedSummary,
   };
