@@ -1403,6 +1403,7 @@ function WeaknessPanel({
       <h3>AI 약점 분석</h3>
       <p className="meta">
         버튼을 눌렀을 때만 분석해요. 같은 데이터면 저장된 결과를 먼저 보여주고, 이름·학교·아이디는 외부 AI에 보내지 않아요.
+        학부모 공개 중인 분석이 있으면 재생성한 새 분석이 학부모 코멘트와 리포트를 자동으로 교체해요.
         {!aiConfigured && " 현재 ANTHROPIC_API_KEY가 없어 통계 기반 분석으로 표시돼요."}
       </p>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0" }}>
@@ -1441,7 +1442,7 @@ function WeaknessPanel({
               }
             }}
           >
-            {result.published ? "학부모 요약 공개 중 · 숨기기" : "학부모 요약 공개"}
+            {result.published ? "학부모 공개 중 · 숨기기" : "학부모에게 공개하기"}
           </button>
         )}
       </div>
@@ -1449,6 +1450,9 @@ function WeaknessPanel({
       {error && <div className="warn">{error}</div>}
       {result && (
         <>
+          <p className={`analysis-publish-status ${result.published ? "published" : ""}`}>
+            {result.published ? "학부모 화면에 공개 중입니다. 재생성하면 새 코멘트와 리포트로 교체됩니다." : "아직 학부모 화면에 공개되지 않았습니다."}
+          </p>
           <p className="meta">
             {result.source === "ai" ? "AI 분석" : "통계 기반 분석"}
             {result.cached ? " · 저장된 결과" : ""}
@@ -1468,7 +1472,7 @@ function WeaknessPanel({
                 리포트 복사
               </button>
               <p className="meta" style={{ marginTop: 8 }}>
-                학부모 화면에는 위 &ldquo;학부모 요약 공개&rdquo;를 눌렀을 때 이 리포트와 한 줄 코멘트가 함께 표시돼요.
+                학부모 공개 중이면 이 리포트와 한 줄 코멘트가 학부모 화면에 표시돼요. 재생성하면 새 본문으로 교체돼요.
               </p>
             </>
           ) : (
@@ -3601,55 +3605,35 @@ function ParentMode({
           ))}
         </div>
 
-        {parentTab === "progress" && child.engramProgress && (
-          <section className="card progress-hero">
-            <div className="progress-hero-top">
-              <div>
-                <small>ENGRAM 진도</small>
-                <b>{child.engramProgress.completed}<span>/{child.engramProgress.total} DAY</span></b>
-              </div>
-              <div className="progress-hero-current">
-                <small>지금 차례</small>
-                <b>{child.engramProgress.currentLabel.replace("ENGRAM ", "")}</b>
-              </div>
-            </div>
-            <div className="bar-track progress-track">
-              <span
-                className="bar-fill"
-                style={{
-                  display: "block",
-                  width: `${child.engramProgress.total ? Math.round((child.engramProgress.completed / child.engramProgress.total) * 100) : 0}%`,
-                  background: "var(--violet)",
-                }}
-              />
-            </div>
-            <p className="meta">
-              함축 → 순서 → 삽입 → 빈칸 순서로, 이전 DAY를 제출하면 다음 DAY가 열려요.
-            </p>
-          </section>
-        )}
-
         {parentTab === "progress" && child.engramProgress && level && (
-          <section className="card level-card">
-            <div className="level-head">
+          <section className="card parent-progress-card">
+            <div className="parent-progress-head">
               <div>
-                <h3>ENGRAM 수준</h3>
+                <h3>ENGRAM 진도 · 수준</h3>
                 <p className="meta">예상 내신 점수와 분리한 유형훈련 수준이에요.</p>
               </div>
               <span className="level-stage">{level.stage}{level.provisional ? " · 잠정" : ""}</span>
             </div>
-            <div className="level-grid">
-              <div className="level-stat">
-                <small>현재 진도</small>
-                <b>{child.engramProgress.currentLabel.replace("ENGRAM ", "")}</b>
-                <span>전체 {child.engramProgress.total}개 DAY 중 {child.engramProgress.completed}개 완료</span>
+            <div className="parent-progress-summary">
+              <div>
+                <small>완료</small>
+                <b>{child.engramProgress.completed}<span>/{child.engramProgress.total} DAY</span></b>
               </div>
-              <div className="level-stat">
+              <div>
+                <small>지금 차례</small>
+                <b className="parent-current">{child.engramProgress.currentLabel.replace("ENGRAM ", "")}</b>
+              </div>
+            </div>
+            <div className="bar-track progress-track">
+              <span className="bar-fill" style={{ display: "block", width: `${child.engramProgress.total ? Math.round((child.engramProgress.completed / child.engramProgress.total) * 100) : 0}%`, background: "var(--violet)" }} />
+            </div>
+            <div className="parent-rate-grid">
+              <div>
                 <small>최근 정답률</small>
                 <b>{latestEngramRate !== null ? `${latestEngramRate}%` : "준비 중"}</b>
-                <span>{latestEngram ? `${latestEngram.examTitle.replace("ENGRAM ", "")}${latestEngram.sectionName ? ` ${latestEngram.sectionName}` : ""} 기준` : "첫 DAY를 제출하면 표시돼요"}</span>
+                <span>{latestEngram ? `${latestEngram.examTitle.replace("ENGRAM ", "")}${latestEngram.sectionName ? ` ${latestEngram.sectionName}` : ""}` : "첫 DAY 제출 후 표시"}</span>
               </div>
-              <div className="level-stat">
+              <div>
                 <small>누적 정답률</small>
                 <b>{child.engramAccuracy !== null ? `${child.engramAccuracy}%` : "준비 중"}</b>
                 <span>{level.description}</span>
@@ -3658,16 +3642,12 @@ function ParentMode({
             <div className="level-types">
               {level.types.map((t) => (
                 <div className="level-type" key={t.label}>
-                  <div className="level-type-head">
-                    <b>{t.label}</b>
-                    <span className={`level-status ${t.status === "강함" ? "strong" : t.status === "보통" ? "normal" : t.status === "보완 필요" ? "weak" : "waiting"}`}>
-                      {t.status}
-                    </span>
-                  </div>
-                  <div className="bar-track">
+                  <b>{t.label}</b>
+                  <span className="bar-track">
                     <span className="bar-fill" style={{ width: `${t.accuracy ?? 0}%`, background: t.accuracy !== null ? barColor(t.accuracy) : "#e5e8eb", display: "block" }} />
-                  </div>
-                  <span className="meta">{t.accuracy !== null ? `정답률 ${t.accuracy}%` : "아직 시작 전"}</span>
+                  </span>
+                  <span className="level-type-value">{t.accuracy !== null ? `${t.accuracy}%` : "시작 전"}</span>
+                  <span className={`level-status ${t.status === "강함" ? "strong" : t.status === "보통" ? "normal" : t.status === "보완 필요" ? "weak" : "waiting"}`}>{t.status}</span>
                 </div>
               ))}
             </div>

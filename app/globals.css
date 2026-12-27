@@ -618,3 +618,77 @@ textarea.written-input { width: 100%; min-height: 108px; resize: vertical; line-
   .progress-hero-top > div > b { font-size: 36px; }
   .progress-hero-current { text-align: left; }
 }
+
+/* 모바일 학부모·학생 compact 레이아웃 */
+html, body { max-width: 100%; overflow-x: hidden; }
+.parent-wrap, .parent-shell, .student-shell { min-width: 0; }
+.parent-shell .card { padding: 18px; }
+.parent-shell .homework-card { padding: 18px; }
+.parent-tabs { position: sticky; top: 8px; z-index: 20; box-shadow: 0 4px 16px rgba(25,31,40,.06); }
+.parent-tab { min-height: 44px; font-size: 15px; }
+.parent-progress-card { margin-bottom: 16px; }
+.parent-progress-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.parent-progress-head h3 { margin: 0; font-size: 17px; }
+.parent-progress-head .meta { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; }
+.parent-progress-summary { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 14px; align-items: end; margin-top: 16px; }
+.parent-progress-summary small, .parent-rate-grid small { display: block; color: var(--muted); font-size: 12px; font-weight: 700; }
+.parent-progress-summary b { display: block; margin-top: 3px; font-size: 28px; line-height: 1.15; letter-spacing: -.02em; }
+.parent-progress-summary b span { font-size: 14px; color: var(--muted); }
+.parent-progress-summary .parent-current { font-size: 19px; line-height: 1.3; word-break: keep-all; }
+.parent-progress-card .progress-track { height: 8px; margin: 13px 0 0; }
+.parent-rate-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.parent-rate-grid > div { background: #f7f8fa; border-radius: 12px; padding: 12px; min-width: 0; }
+.parent-rate-grid b { display: block; font-size: 21px; margin: 3px 0; }
+.parent-rate-grid span { display: block; color: var(--muted); font-size: 12px; line-height: 1.45; word-break: keep-all; }
+.parent-progress-card .level-types { display: grid; grid-template-columns: 1fr; gap: 0; margin-top: 14px; }
+.parent-progress-card .level-type { display: grid; grid-template-columns: 42px minmax(0, 1fr) 48px 62px; align-items: center; gap: 9px; padding: 9px 0; border-top: 1px solid #eef1f4; font-size: 13.5px; }
+.parent-progress-card .level-type .bar-track { height: 7px; }
+.level-type-value { text-align: right; color: #4e5968; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.parent-progress-card .level-status { text-align: center; padding: 3px 6px; font-size: 11.5px; }
+.parent-progress-card .level-comment { margin-top: 8px; padding-top: 13px; font-size: 14px; }
+.parent-progress-card .level-comment p { line-height: 1.55; word-break: keep-all; }
+.analysis-publish-status { margin: 12px 0 6px; padding: 11px 13px; border-radius: 12px; background: #f2f4f6; color: #4e5968; font-size: 13.5px; font-weight: 700; line-height: 1.5; }
+.analysis-publish-status.published { background: #e8f7ef; color: #047857; }
+@media (max-width: 560px) {
+  .parent-shell { padding: 12px 12px 40px; }
+  .parent-head { margin-bottom: 10px; }
+  .parent-head .back-link, .parent-head .ghost-btn { font-size: 14px; }
+  .parent-head .ghost-btn { padding: 8px 12px; border-radius: 10px; }
+  .parent-shell .card, .parent-shell .homework-card { padding: 16px; border-radius: 16px; }
+  .homework-head h3 { font-size: 16px; }
+  .homework-head .tag { font-size: 12px; }
+  .homework-sub { font-size: 12.5px; line-height: 1.45; }
+  .homework-row { flex-wrap: nowrap; gap: 10px; padding: 12px 0 2px; }
+  .homework-row > div { min-width: 0; }
+  .homework-row b { font-size: 15px; line-height: 1.35; word-break: keep-all; }
+  .homework-row .meta { font-size: 12px; }
+  .homework-status { font-size: 12.5px; padding: 7px 10px; }
+  .parent-tabs { top: 6px; margin-bottom: 12px; }
+  .parent-progress-head h3 { font-size: 16px; }
+  .level-stage { font-size: 12.5px; padding: 7px 10px; }
+  .parent-progress-summary { grid-template-columns: 96px minmax(0, 1fr); gap: 10px; }
+  .parent-progress-summary b { font-size: 25px; }
+  .parent-progress-summary .parent-current { font-size: 17px; }
+  .parent-rate-grid { gap: 8px; }
+  .parent-rate-grid > div { padding: 11px; }
+  .parent-rate-grid b { font-size: 20px; }
+  .parent-progress-card .level-type { grid-template-columns: 36px minmax(0, 1fr) 44px 58px; gap: 7px; padding: 8px 0; font-size: 13px; }
+  .banner { padding: 16px; }
+  .banner-grid { grid-template-columns: 1fr; gap: 12px; }
+  .banner-stat { padding: 0; }
+  .banner-stat + .banner-stat { border-left: 0; border-top: 1px solid var(--line); padding: 12px 0 0; }
+  .banner-stat b { font-size: 23px; }
+  .chart-card, .list-card { padding: 16px; }
+  .list-row { flex-wrap: nowrap; gap: 10px; padding: 13px 0; }
+  .list-row > div { min-width: 0; }
+  .list-row b { font-size: 14px; line-height: 1.4; word-break: keep-all; }
+  .student-shell { padding: 12px 12px 40px; }
+  .phone { max-width: 100%; border-radius: 22px; padding: 18px 16px 20px; box-shadow: 0 10px 30px rgba(21,26,46,.10); }
+  .login-hero { padding: 18px 0 4px; }
+  .login-hero h1 { font-size: 23px; }
+  .exam-heading h1 { font-size: 22px; line-height: 1.3; word-break: keep-all; }
+  .exam-pick { padding: 14px; font-size: 14.5px; }
+  .q-card { padding: 16px; }
+  .option { min-height: 52px; padding: 13px 14px; font-size: 15.5px; }
+  .submit-dock { margin: 16px -16px -20px; padding: 4px 16px 16px; }
+}

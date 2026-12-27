@@ -209,6 +209,16 @@ export async function POST(request: Request) {
     }
   }
 
+  // 학부모 공개 중인 이전 분석이 있으면 새 분석이 공개 상태를 이어받아
+  // 옛 코멘트·리포트가 계속 표시되지 않게 한다.
+  const { data: previouslyPublished } = await db
+    .from("student_weakness_analyses")
+    .select("id")
+    .eq("student_id", studentId)
+    .eq("published", true)
+    .limit(1)
+    .maybeSingle();
+  const publishNew = Boolean(previouslyPublished);
   const { data: saved, error: saveError } = await db
     .from("student_weakness_analyses")
     .insert({
@@ -219,19 +229,26 @@ export async function POST(request: Request) {
       data_hash: dataHash,
       content: analysis,
       parent_summary: analysis.parentSummary,
-      published: false,
+      published: publishNew,
       source,
       model,
     })
     .select("id,created_at")
     .single();
+  if (saved && publishNew) {
+    await db
+      .from("student_weakness_analyses")
+      .update({ published: false })
+      .eq("student_id", studentId)
+      .neq("id", saved.id);
+  }
   return NextResponse.json({
     ok: true,
     cached: false,
     analysisId: saved ? Number(saved.id) : null,
     source,
     model,
-    published: false,
+    published: saved ? publishNew : false,
     createdAt: saved ? String(saved.created_at) : new Date().toISOString(),
     fallbackReason,
     storageNote: saveError
@@ -248,10 +265,23 @@ export async function PATCH(request: Request) {
   const body = await readJson(request);
   const analysisId = Number(body.analysisId);
   if (!analysisId) return jsonError("analysisId가 필요합니다.");
-  const { error } = await getServiceClient()
+  const db = getServiceClient();
+  const { data: target } = await db
+    .from("student_weakness_analyses")
+    .select("student_id")
+    .eq("id", analysisId)
+    .maybeSingle();
+  const { error } = await db
     .from("student_weakness_analyses")
     .update({ published: Boolean(body.published) })
     .eq("id", analysisId);
+  if (!error && body.published && target) {
+    await db
+      .from("student_weakness_analyses")
+      .update({ published: false })
+      .eq("student_id", target.student_id)
+      .neq("id", analysisId);
+  }
   if (error) {
     return jsonError(
       error.message.includes("student_weakness_analyses")
