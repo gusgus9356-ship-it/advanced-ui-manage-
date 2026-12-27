@@ -8,6 +8,13 @@ import {
   verifyPassword,
 } from "@/lib/server/auth";
 import { jsonError, readJson } from "@/lib/server/http";
+import {
+  clearLoginFailures,
+  isLoginBlocked,
+  LOGIN_BLOCKED_MESSAGE,
+  loginRateKey,
+  recordLoginFailure,
+} from "@/lib/server/rate-limit";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +25,8 @@ export async function POST(request: Request) {
   const body = await readJson(request);
   const loginId = normalizeLoginId(String(body.loginId ?? ""));
   const password = String(body.password ?? "");
+  const rateKey = loginRateKey(request, "student", loginId);
+  if (await isLoginBlocked(rateKey)) return jsonError(LOGIN_BLOCKED_MESSAGE, 429);
 
   const db = getServiceClient();
   // must_change_password 컬럼(schema_v5)이 아직 없으면 없이 조회한다
@@ -36,11 +45,14 @@ export async function POST(request: Request) {
 
   if (!student || !student.password_hash) {
     await dummyVerify(password);
+    await recordLoginFailure(rateKey);
     return jsonError("아이디 또는 비밀번호가 맞지 않습니다.", 401);
   }
   if (!(await verifyPassword(password, String(student.password_hash)))) {
+    await recordLoginFailure(rateKey);
     return jsonError("아이디 또는 비밀번호가 맞지 않습니다.", 401);
   }
+  await clearLoginFailures(rateKey);
   await setSessionCookie(STUDENT_COOKIE, createSessionToken({ role: "student", studentId: Number(student.id) }));
   return NextResponse.json({
     ok: true,

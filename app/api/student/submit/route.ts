@@ -171,7 +171,7 @@ export async function POST(request: Request) {
   }
 
   // 알림 실패가 제출 실패로 이어지지 않게 내부에서 모두 흡수한다.
-  await notifyTelegramSubmission({
+  const telegram = await notifyTelegramSubmission({
     db,
     studentId,
     examTitle: String(exam.title),
@@ -189,6 +189,7 @@ export async function POST(request: Request) {
     maxScore: graded.maxScore,
     needsReview: graded.needsReview,
     isResubmit: Boolean(existing),
+    telegramNotified: telegram.ok,
     details: graded.details.map((d) => ({
       label: d.label,
       kind: String(questionById.get(d.question_id)?.kind ?? ""),

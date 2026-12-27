@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { checkPipelineSyncSecret, teacherSession } from "@/lib/server/auth";
 import { jsonError, readJson } from "@/lib/server/http";
+import { regradeExam } from "@/lib/server/regrade";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 import { parseVerifiedMarkdown } from "@/lib/server/verified";
 
@@ -16,8 +17,10 @@ const MAX_MARKDOWN_BYTES = 2_000_000;
  * - 선생님 로그인 세션: 앱에서 파일을 골라 미리보기/등록
  * - x-pipeline-sync-secret 헤더: english-exam-bot이 검수 통과 직후 자동 등록
  *
- * body: { markdown, fileName, school, title?, deadlineAt?, isOpen?, dryRun? }
- * 같은 파일명+내용 해시는 다시 등록하지 않는다.
+ * body: { markdown, fileName, school, title?, deadlineAt?, isOpen?, dryRun?, onDuplicate? }
+ * - 같은 내용 해시는 다시 등록하지 않는다.
+ * - 같은 학교+회차명이 있으면 선생님 요청은 409로 막고(onDuplicate:"update"면 기존 회차 업데이트),
+ *   파이프라인 요청은 기본으로 기존 회차를 업데이트해 중복 회차를 만들지 않는다.
  */
 export async function POST(request: Request) {
   const pipelineAuthed = checkPipelineSyncSecret(request.headers.get("x-pipeline-sync-secret"));
@@ -62,7 +65,32 @@ export async function POST(request: Request) {
       answerCount: q.answerCount,
     })),
   };
-  if (dryRun) return NextResponse.json({ ok: true, dryRun: true, ...summary });
+  const sourceHash = createHash("sha256").update(markdown, "utf8").digest("hex");
+  if (dryRun) {
+    let duplicate: { kind: string; examId: number } | null = null;
+    if (isLiveConfigured()) {
+      const db = getServiceClient();
+      const { data: sameHash } = await db
+        .from("exams")
+        .select("id")
+        .eq("source_hash", sourceHash)
+        .limit(1)
+        .maybeSingle();
+      if (sameHash?.id) {
+        duplicate = { kind: "same-content", examId: Number(sameHash.id) };
+      } else {
+        const { data: sameTitle } = await db
+          .from("exams")
+          .select("id")
+          .eq("title", title)
+          .eq("school", school)
+          .limit(1)
+          .maybeSingle();
+        if (sameTitle?.id) duplicate = { kind: "same-title", examId: Number(sameTitle.id) };
+      }
+    }
+    return NextResponse.json({ ok: true, dryRun: true, duplicate, ...summary });
+  }
   if (!isLiveConfigured()) {
     return jsonError("샘플 모드에서는 회차를 저장할 수 없습니다. 환경변수를 먼저 등록하세요.");
   }
@@ -72,7 +100,6 @@ export async function POST(request: Request) {
     deadlineRaw && !Number.isNaN(new Date(deadlineRaw).getTime())
       ? new Date(deadlineRaw).toISOString()
       : null;
-  const sourceHash = createHash("sha256").update(markdown, "utf8").digest("hex");
   const db = getServiceClient();
 
   const { data: synced } = await db
@@ -93,6 +120,40 @@ export async function POST(request: Request) {
   if (existingExam?.id) {
     await db.from("synced_files").insert({ file_name: fileName, file_hash: sourceHash, exam_id: existingExam.id });
     return NextResponse.json({ ok: true, duplicate: true, examId: Number(existingExam.id), ...summary });
+  }
+
+  const { data: sameTitle } = await db
+    .from("exams")
+    .select("id")
+    .eq("title", title)
+    .eq("school", school)
+    .limit(1)
+    .maybeSingle();
+  if (sameTitle?.id) {
+    const onDuplicate = String(body.onDuplicate ?? (pipelineAuthed ? "update" : "block"));
+    if (onDuplicate !== "update") {
+      return NextResponse.json(
+        {
+          ok: false,
+          duplicate: true,
+          duplicateKind: "same-title",
+          examId: Number(sameTitle.id),
+          message: "같은 학교·회차명의 회차가 이미 있어요. 기존 회차를 업데이트하거나 제목을 바꿔주세요.",
+          ...summary,
+        },
+        { status: 409 },
+      );
+    }
+    const updated = await updateExistingExam(db, Number(sameTitle.id), {
+      title,
+      school,
+      isOpen,
+      deadlineAt,
+      fileName,
+      sourceHash,
+      questions: parsed.questions,
+    });
+    return NextResponse.json({ ok: true, duplicate: false, updated: true, ...updated, ...summary });
   }
 
   const examRow: Record<string, unknown> = {
@@ -160,4 +221,117 @@ export async function POST(request: Request) {
     rubricSaved,
     ...summary,
   });
+}
+
+/**
+ * 수정본 재업로드: 기존 회차 문항을 번호 기준으로 제자리 업데이트하고 재채점한다.
+ * 제출 답안이 연결된 문항 id를 유지하므로 기존 제출 기록이 깨지지 않는다.
+ */
+async function updateExistingExam(
+  db: ReturnType<typeof getServiceClient>,
+  examId: number,
+  args: {
+    title: string;
+    school: string;
+    isOpen: boolean;
+    deadlineAt: string | null;
+    fileName: string;
+    sourceHash: string;
+    questions: {
+      number: number;
+      label: string;
+      kind: string;
+      answer: string;
+      qtype: string;
+      points: number;
+      difficulty: string;
+      source: string;
+      body: string;
+      rubric: string;
+    }[];
+  },
+): Promise<{ examId: number; regraded: number; deadlineSaved: boolean; rubricSaved: boolean }> {
+  const { data: oldRows } = await db
+    .from("exam_questions")
+    .select("id,number,label,kind,answer,qtype,points")
+    .eq("exam_id", examId)
+    .order("number", { ascending: true });
+  const oldByNumber = new Map((oldRows ?? []).map((q) => [Number(q.number), q]));
+  let rubricSaved = true;
+
+  for (const q of args.questions) {
+    const row: Record<string, unknown> = {
+      exam_id: examId,
+      number: q.number,
+      label: q.label,
+      kind: q.kind,
+      answer: q.answer,
+      qtype: q.qtype,
+      points: q.points,
+      difficulty: q.difficulty,
+      source: q.source,
+      body: q.body,
+      rubric: q.rubric,
+    };
+    const old = oldByNumber.get(q.number);
+    let result = old
+      ? await db.from("exam_questions").update(row).eq("id", old.id)
+      : await db.from("exam_questions").insert(row);
+    if (result.error && result.error.message.includes("rubric")) {
+      rubricSaved = false;
+      const { rubric: _rubric, ...withoutRubric } = row;
+      result = old
+        ? await db.from("exam_questions").update(withoutRubric).eq("id", old.id)
+        : await db.from("exam_questions").insert(withoutRubric);
+    }
+    if (result.error) throw new Error(`문항 업데이트 실패: ${result.error.message}`);
+  }
+  // 새 파일에서 사라진 문항: 제출 답안이 없을 때만 지운다.
+  const newNumbers = new Set(args.questions.map((q) => q.number));
+  for (const old of oldRows ?? []) {
+    if (newNumbers.has(Number(old.number))) continue;
+    const { count } = await db
+      .from("submission_answers")
+      .select("id", { count: "exact", head: true })
+      .eq("question_id", old.id);
+    if (!count) await db.from("exam_questions").delete().eq("id", old.id);
+  }
+
+  const examUpdate: Record<string, unknown> = {
+    title: args.title,
+    school: args.school,
+    is_open: args.isOpen,
+    source_file: args.fileName,
+    source_hash: args.sourceHash,
+  };
+  if (args.deadlineAt) examUpdate.deadline_at = args.deadlineAt;
+  let deadlineSaved = Boolean(args.deadlineAt);
+  let update = await db.from("exams").update(examUpdate).eq("id", examId);
+  if (update.error && args.deadlineAt && update.error.message.includes("deadline_at")) {
+    deadlineSaved = false;
+    const { deadline_at: _d, ...withoutDeadline } = examUpdate;
+    update = await db.from("exams").update(withoutDeadline).eq("id", examId);
+  }
+  if (update.error) throw new Error(`회차 업데이트 실패: ${update.error.message}`);
+
+  await db.from("synced_files").delete().eq("exam_id", examId);
+  await db.from("synced_files").insert({
+    file_name: args.fileName,
+    file_hash: args.sourceHash,
+    exam_id: examId,
+  });
+
+  const regraded = await regradeExam(
+    db,
+    examId,
+    (oldRows ?? []).map((q) => ({
+      id: Number(q.id),
+      label: String(q.label),
+      kind: String(q.kind),
+      answer: String(q.answer ?? ""),
+      qtype: String(q.qtype || "기타"),
+      points: Number(q.points),
+    })),
+  );
+  return { examId, regraded: regraded.submissionCount, deadlineSaved, rubricSaved };
 }

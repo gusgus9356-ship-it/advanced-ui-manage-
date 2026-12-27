@@ -5,13 +5,14 @@ import {
   students as sampleStudents,
 } from "@/lib/data";
 import type { DashboardData, ParentOpenExam, ParentSubmission, ParentViewData, StudentSummary } from "@/lib/types";
+import { predictScore, typeAccuracy } from "./analytics";
 import { getServiceClient, isLiveConfigured } from "./supabase";
 
 /**
  * 대시보드 집계. 계산 규칙은 Streamlit 앱 services/analytics.py와 동일하다.
  * - 평균 정답률: assessments 점수율 평균
- * - 예상 점수: 평균 정답률 반올림, 범위는 기록 수에 따른 폭
- * - 유형별 정답률: 오답 누적 비중 기반 추정 (표시용)
+ * - 예상 점수: 최근 기록 가중 평균 (기록 2건 미만이면 표시 안 함)
+ * - 유형별 정답률: submission_answers의 획득/배점 합산 (부분점수 반영)
  * 기록이 없는 학생은 null로 두고 화면에서 빈 상태로 표시한다.
  */
 
@@ -21,33 +22,6 @@ function pct(score: number, maxScore: number): number {
   return maxScore ? Math.round((score / maxScore) * 1000) / 10 : 0;
 }
 
-function predictedFrom(avg: number | null, count: number, wrongBy: Record<string, number>, wrongTotal: number) {
-  if (avg === null) return { predicted: null, range: null, simulation: null };
-  const spread = Math.round(5 + 8 / Math.sqrt(Math.max(1, count)));
-  const score = Math.round(avg);
-  let simulation: { qtype: string; gain: number } | null = null;
-  const entries = Object.entries(wrongBy);
-  if (entries.length > 0) {
-    const [weakest, cnt] = entries.reduce((a, b) => (b[1] > a[1] ? b : a));
-    const gain = Math.min(12, Math.max(1, Math.round((100 - avg) * (cnt / Math.max(1, wrongTotal)) * 0.45)));
-    simulation = { qtype: weakest, gain };
-  }
-  return {
-    predicted: score,
-    range: [Math.max(0, score - spread), Math.min(100, score + spread)] as [number, number],
-    simulation,
-  };
-}
-
-function typeEstimates(avg: number | null, wrongBy: Record<string, number>) {
-  const entries = Object.entries(wrongBy).sort((a, b) => b[1] - a[1]);
-  if (entries.length === 0 || avg === null) return [];
-  const total = Math.max(1, entries.reduce((a, [, c]) => a + c, 0));
-  return entries.slice(0, 3).map(([label, count]) => ({
-    label,
-    value: Math.max(5, Math.min(98, Math.round(avg - (count / total) * 45 + 12))),
-  }));
-}
 
 export function sampleDashboard(): DashboardData {
   const students: StudentSummary[] = sampleStudents.map((s) => {
@@ -89,7 +63,9 @@ export function sampleDashboard(): DashboardData {
       submittedCount: e.submitted,
       totalStudents: e.total,
       status: e.status,
+      missingStudents: [],
     })),
+    trashExams: [],
     submissions: [],
     banner: { pending: 14, care: students.filter((s) => s.care).length, recent: 28 },
     analyses: {},
@@ -137,6 +113,14 @@ async function selectStudents(): Promise<Row[]> {
  * 회차 조회. deadline_at 컬럼(schema_v6.sql)이 아직 없으면 마감일만 null로 두고 동작한다.
  */
 export async function selectExams(columns = "id,title,school,is_open,created_at"): Promise<Row[]> {
+  const db = getServiceClient();
+  // deleted_at(schema_v8)이 있으면 휴지통 회차를 제외한다.
+  const withTrash = await db
+    .from("exams")
+    .select(`${columns},deadline_at,deleted_at`)
+    .is("deleted_at", null)
+    .order("created_at", { ascending: false });
+  if (!withTrash.error) return (withTrash.data ?? []) as unknown as Row[];
   try {
     return await selectAll("exams", `${columns},deadline_at`, { column: "created_at", ascending: false });
   } catch (err) {
@@ -144,6 +128,21 @@ export async function selectExams(columns = "id,title,school,is_open,created_at"
       return selectAll("exams", columns, { column: "created_at", ascending: false });
     }
     throw err;
+  }
+}
+
+/** 휴지통 회차 목록. deleted_at 컬럼이 없으면 빈 목록. */
+async function selectTrashExams(): Promise<Row[]> {
+  try {
+    const { data, error } = await getServiceClient()
+      .from("exams")
+      .select("id,title,school,is_open,created_at,deadline_at,deleted_at")
+      .not("deleted_at", "is", null)
+      .order("deleted_at", { ascending: false });
+    if (error) return [];
+    return (data ?? []) as unknown as Row[];
+  } catch {
+    return [];
   }
 }
 
@@ -196,6 +195,24 @@ export async function liveDashboard(): Promise<DashboardData> {
     recentWrongByStudent.set(sid, recent);
   }
 
+
+  // 유형별 실제 정답률: 제출 답안의 획득/배점을 학생별로 모은다.
+  const questionInfoById = new Map(questions.map((q) => [Number(q.id), q]));
+  const studentBySubmission = new Map(submissions.map((sub) => [Number(sub.id), Number(sub.student_id)]));
+  const typeRowsByStudent = new Map<number, { qtype: string; earned: number; points: number }[]>();
+  for (const a of subAnswers) {
+    const sid = studentBySubmission.get(Number(a.submission_id));
+    const q = questionInfoById.get(Number(a.question_id));
+    if (!sid || !q) continue;
+    const list = typeRowsByStudent.get(sid) ?? [];
+    list.push({
+      qtype: String(q.qtype || "기타"),
+      earned: Number(a.earned ?? 0),
+      points: Number(q.points ?? 0),
+    });
+    typeRowsByStudent.set(sid, list);
+  }
+
   const summaries: StudentSummary[] = students.map((s, i) => {
     const id = Number(s.id);
     const records = byStudent.get(id) ?? [];
@@ -204,8 +221,12 @@ export async function liveDashboard(): Promise<DashboardData> {
     const trend = pcts.length >= 2 ? Math.round((pcts[pcts.length - 1] - pcts[pcts.length - 2]) * 10) / 10 : null;
     const wrongBy = wrongByStudent.get(id) ?? {};
     const wrongTotal = Object.values(wrongBy).reduce((a, b) => a + b, 0);
-    const { predicted, range, simulation } = predictedFrom(avg, pcts.length, wrongBy, wrongTotal);
-    const weak = Object.entries(wrongBy).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([t]) => t);
+    const actualTypes = typeAccuracy(typeRowsByStudent.get(id) ?? []);
+    const { predicted, range, simulation } = predictScore(pcts, actualTypes);
+    const weakFromTypes = actualTypes.filter((t) => t.count >= 2).slice(0, 2).map((t) => t.label);
+    const weak = weakFromTypes.length > 0
+      ? weakFromTypes
+      : Object.entries(wrongBy).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([t]) => t);
     return {
       id,
       name: String(s.name),
@@ -221,7 +242,7 @@ export async function liveDashboard(): Promise<DashboardData> {
       simulation,
       weak,
       spark: pcts.slice(-8),
-      types: typeEstimates(avg, wrongBy),
+      types: actualTypes.map((t) => ({ label: t.label, value: Math.round(t.value), count: t.count })),
       rounds: pcts,
       wrongTotal,
       assessmentCount: pcts.length,
@@ -279,7 +300,8 @@ export async function liveDashboard(): Promise<DashboardData> {
     students: summaries,
     exams: exams.map((e) => {
       const school = String(e.school || "");
-      const total = school ? students.filter((s) => String(s.school) === school).length : students.length;
+      const targets = school ? students.filter((s) => String(s.school) === school) : students;
+      const submitted = submittedByExam.get(Number(e.id)) ?? new Set<number>();
       return {
         id: Number(e.id),
         title: String(e.title),
@@ -287,11 +309,26 @@ export async function liveDashboard(): Promise<DashboardData> {
         isOpen: Boolean(e.is_open),
         deadlineAt: e.deadline_at ? String(e.deadline_at) : null,
         questionCount: questionCountByExam.get(Number(e.id)) ?? 0,
-        submittedCount: submittedByExam.get(Number(e.id))?.size ?? 0,
-        totalStudents: total,
+        submittedCount: submitted.size,
+        totalStudents: targets.length,
         status: e.is_open ? "진행 중" : "마감",
+        missingStudents: targets
+          .filter((s) => !submitted.has(Number(s.id)))
+          .map((s) => ({ id: Number(s.id), name: String(s.name) })),
       };
     }),
+    trashExams: (await selectTrashExams()).map((e) => ({
+      id: Number(e.id),
+      title: String(e.title),
+      school: String(e.school || ""),
+      isOpen: Boolean(e.is_open),
+      deadlineAt: e.deadline_at ? String(e.deadline_at) : null,
+      questionCount: questionCountByExam.get(Number(e.id)) ?? 0,
+      submittedCount: submittedByExam.get(Number(e.id))?.size ?? 0,
+      totalStudents: 0,
+      status: "휴지통",
+      missingStudents: [],
+    })),
     submissions: submissions.slice(0, 30).map((sub) => ({
       id: Number(sub.id),
       examId: Number(sub.exam_id),
@@ -339,7 +376,7 @@ export function parentReport(data: DashboardData, studentId: number): string {
     lines.push(`취약 유형: ${student.weak.join(", ")}`);
   }
   if (student.predicted !== null && student.range) {
-    lines.push(`예상 내신 점수: ${student.predicted}점 (예상 범위 ${student.range[0]}~${student.range[1]}점)`);
+    lines.push(`예상 내신 점수: ${student.predicted}점 (최근 기록 기준 예상 범위 ${student.range[0]}~${student.range[1]}점)`);
   }
   // 정답이 섞일 수 있는 오답 분석 원문은 학부모 리포트에 포함하지 않는다.
   lines.push("", "다음 수업에서는 취약 유형 중심으로 보강하겠습니다.");

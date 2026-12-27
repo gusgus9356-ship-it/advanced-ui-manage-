@@ -15,7 +15,7 @@ export interface StudentSummary {
   simulation: { qtype: string; gain: number } | null;
   weak: string[];
   spark: number[];
-  types: { label: string; value: number }[];
+  types: { label: string; value: number; count?: number }[];
   rounds: number[];
   wrongTotal: number;
   assessmentCount: number;
@@ -35,6 +35,8 @@ export interface ExamSummary {
   submittedCount: number;
   totalStudents: number;
   status: string;
+  /** 아직 제출하지 않은 대상 학생 (선생님 화면 전용) */
+  missingStudents: { id: number; name: string }[];
 }
 
 export interface PendingAnswer {
@@ -67,6 +69,8 @@ export interface DashboardData {
   exams: ExamSummary[];
   submissions: SubmissionSummary[];
   banner: { pending: number; care: number; recent: number };
+  /** 휴지통 회차 (schema_v8 실행 후에만 채워짐) */
+  trashExams: ExamSummary[];
   /** 학생별 최신 오답 분석 텍스트 */
   analyses: Record<number, string>;
   aiConfigured: boolean;

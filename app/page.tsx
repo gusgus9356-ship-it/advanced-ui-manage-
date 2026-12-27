@@ -25,6 +25,16 @@ interface ImportPreview {
   maxScore: number;
   warnings: string[];
   multiAnswerQuestions: { label: string; answerCount: number }[];
+  duplicate: { kind: string; examId: number } | null;
+}
+
+interface ExamQuestionEdit {
+  id: number;
+  label: string;
+  kind: string;
+  answer: string;
+  qtype: string;
+  points: number;
 }
 
 function objectiveSelections(value: string | undefined): number[] {
@@ -652,11 +662,24 @@ export default function Home() {
                         const pct = exam.totalStudents > 0
                           ? Math.min(100, Math.round((exam.submittedCount / exam.totalStudents) * 100))
                           : 0;
+                        const dl = deadlineInfo(exam.deadlineAt);
                         return (
                           <button key={exam.id} className="exam-progress-row" onClick={() => setView("exams")}>
-                            <span className="exam-progress-title">{exam.title}</span>
+                            <span className="exam-progress-title">
+                              {exam.title}
+                              {dl && (
+                                <small style={{ display: "block", color: dl.overdue ? "#be123c" : dl.urgent ? "#b45309" : "var(--muted)", fontWeight: dl.urgent || dl.overdue ? 700 : 400 }}>
+                                  {dl.label}
+                                </small>
+                              )}
+                              {exam.missingStudents.length > 0 && (
+                                <small style={{ display: "block", color: "#be123c" }}>
+                                  미제출: {exam.missingStudents.map((m) => m.name).join(", ")}
+                                </small>
+                              )}
+                            </span>
                             <span className="bar-track exam-progress-bar">
-                              <span className="bar-fill" style={{ display: "block", width: `${pct}%`, background: "#333d4d" }} />
+                              <span className="bar-fill" style={{ display: "block", width: `${pct}%`, background: dl?.overdue ? "#e11d48" : dl?.urgent ? "#f59e0b" : "#333d4d" }} />
                             </span>
                             <span className="exam-progress-count">{exam.submittedCount} / {exam.totalStudents}명 ({pct}%)</span>
                           </button>
@@ -813,13 +836,13 @@ export default function Home() {
                                 </div>
                                 <div className="pred-score">
                                   {s.predicted === null || !s.range ? (
-                                    <span>기록 없음</span>
+                                    <span>{s.assessmentCount > 0 ? "기록 부족 (2건부터 표시)" : "기록 없음"}</span>
                                   ) : (
                                     <>
                                       <b style={{ color: s.predicted >= 80 ? "var(--green)" : s.predicted >= 70 ? "var(--amber)" : "var(--red)" }}>
                                         {s.predicted}<small>/100</small>
                                       </b>
-                                      <span>예상 범위 {s.range[0]}~{s.range[1]}점</span>
+                                      <span>예상 범위 {s.range[0]}~{s.range[1]}점 · 기록 {s.assessmentCount}건 기준</span>
                                     </>
                                   )}
                                 </div>
@@ -983,17 +1006,20 @@ export default function Home() {
                     <LineChart data={selected.rounds} />
                   </div>
                   <div className="card chart-card">
-                    <h3>유형별 정답률 (오답 비중 추정)</h3>
+                    <h3>유형별 정답률 (실제 제출 기준)</h3>
                     {selected.types.length === 0 ? (
                       <p className="empty-note">유형별 기록이 아직 없어요.</p>
                     ) : (
                       selected.types.map((t) => (
                         <div className="type-bar" key={t.label}>
-                          <span>{t.label}</span>
+                          <span>{t.label}{t.count ? ` (${t.count}문항)` : ""}</span>
                           <span className="bar-track with-target"><span className="bar-fill" style={{ display: "block", width: `${t.value}%`, background: barColor(t.value) }} /></span>
                           <b style={{ color: barColor(t.value), textAlign: "right" }}>{t.value}%</b>
                         </div>
                       ))
+                    )}
+                    {selected.predicted === null && selected.assessmentCount > 0 && (
+                      <p className="empty-note">예상 점수는 기록이 2건 이상 쌓이면 표시돼요.</p>
                     )}
                   </div>
                 </section>
@@ -1093,6 +1119,20 @@ export default function Home() {
                   </div>
                   {live && (
                     <div className="list-row">
+                      <div>
+                        <b>백업 · 내보내기</b>
+                        <div className="meta">학생·회차·제출 데이터를 내려받아요. 비밀번호와 학부모 코드 해시는 제외돼요. 회차 삭제 전에 받아두세요.</div>
+                      </div>
+                      <span className="head-actions" style={{ flexWrap: "wrap" }}>
+                        <a className="ghost-btn" href="/api/teacher/export?format=json">전체 백업 JSON</a>
+                        <a className="ghost-btn" href="/api/teacher/export?format=csv&dataset=submissions">제출 CSV</a>
+                        <a className="ghost-btn" href="/api/teacher/export?format=csv&dataset=students">학생 CSV</a>
+                        <a className="ghost-btn" href="/api/teacher/export?format=csv&dataset=exams">회차 CSV</a>
+                      </span>
+                    </div>
+                  )}
+                  {live && (
+                    <div className="list-row">
                       <div><b>선생님 세션</b><div className="meta">로그아웃하면 비밀번호를 다시 입력해야 해요.</div></div>
                       <button
                         className="ghost-btn"
@@ -1181,6 +1221,40 @@ function StudentsView({
   const [issuedParentCodes, setIssuedParentCodes] = useState<Record<number, string>>({});
   const [seeding, setSeeding] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkResult, setBulkResult] = useState<{ kind: string; lines: string[] } | null>(null);
+  const [showQr, setShowQr] = useState(false);
+
+  const bulkIssue = async (kind: "login" | "parent", scope: "missing" | "all") => {
+    if (!live) {
+      setNotice("샘플 모드에서는 발급할 수 없습니다.");
+      return;
+    }
+    const label = kind === "login" ? "임시 비밀번호" : "학부모 코드";
+    if (scope === "all" && !window.confirm(`전 학생 ${label}를 재발급할까요?\n\n기존 ${label}는 바로 무효가 돼요.`)) return;
+    setBulkBusy(true);
+    try {
+      const body = await fetchJson("/api/teacher/students/bulk-issue", {
+        method: "POST",
+        body: JSON.stringify({ kind, scope }),
+      });
+      const issued = (body.issued as { name: string; school: string; loginId: string; secret: string }[]) ?? [];
+      const skipped = (body.skipped as { name: string; reason: string }[]) ?? [];
+      setBulkResult({
+        kind: label,
+        lines: issued.map((i) => `${i.school} ${i.name} · 아이디 ${i.loginId} · ${label} ${i.secret}`),
+      });
+      setNotice(
+        `${label} ${issued.length}건을 발급했어요.` +
+          (skipped.length > 0 ? ` 건너뜀 ${skipped.length}건: ${skipped.map((x) => `${x.name}(${x.reason})`).join(", ")}` : ""),
+      );
+      await onChanged();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "발급하지 못했습니다.");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   return (
     <>
@@ -1231,6 +1305,59 @@ function StudentsView({
           옛 샘플 학생을 먼저 삭제한 뒤 눌러주세요. 이미 있는 학생은 중복 등록되지 않아요.
         </span>
       </div>
+      {live && (
+        <section className="card form-card">
+          <h3>계정 일괄 발급 · QR 접속</h3>
+          <p className="meta">발급 결과는 이 화면에서 한 번만 보여요. 복사해서 학생·학부모에게 전달하세요.</p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+            <button className="ghost-btn" disabled={bulkBusy} onClick={() => bulkIssue("login", "missing")}>미발급 학생 임시 비밀번호 일괄 발급</button>
+            <button className="ghost-btn" disabled={bulkBusy} onClick={() => bulkIssue("login", "all")}>전 학생 비밀번호 재발급</button>
+            <button className="ghost-btn" disabled={bulkBusy} onClick={() => bulkIssue("parent", "missing")}>미발급 학부모 코드 일괄 발급</button>
+            <button className="ghost-btn" disabled={bulkBusy} onClick={() => bulkIssue("parent", "all")}>전 학부모 코드 재발급</button>
+            <button className="ghost-btn" onClick={() => setShowQr((v) => !v)}>{showQr ? "QR 닫기" : "학생 로그인 QR 보기"}</button>
+          </div>
+          {bulkResult && bulkResult.lines.length > 0 && (
+            <div style={{ marginTop: 12 }}>
+              <pre className="analysis-text">{bulkResult.lines.join("\n")}</pre>
+              <button
+                className="ghost-btn"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(bulkResult.lines.join("\n"));
+                  setNotice(`${bulkResult.kind} 발급 목록을 복사했어요.`);
+                }}
+              >
+                발급 목록 복사
+              </button>
+            </div>
+          )}
+          {showQr && typeof window !== "undefined" && (
+            <div style={{ marginTop: 12, display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
+              {/* QR에는 사이트 주소만 담긴다. 비밀번호·코드는 포함되지 않는다. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                alt="학생 로그인 QR 코드"
+                width={160}
+                height={160}
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(window.location.origin)}`}
+              />
+              <span className="meta">
+                학생이 스캔하면 사이트로 이동해요. 역할 선택에서 학생을 골라 로그인하면 됩니다.
+                <br />
+                <button
+                  className="ghost-btn"
+                  style={{ marginTop: 8 }}
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(window.location.origin);
+                    setNotice("사이트 주소를 복사했어요.");
+                  }}
+                >
+                  사이트 주소 복사
+                </button>
+              </span>
+            </div>
+          )}
+        </section>
+      )}
       <section className="card list-card">
         {students.length === 0 && <p className="empty-note">등록된 학생이 없어요.</p>}
         {students.map((s) => (
@@ -1442,6 +1569,12 @@ function ExamsView({
   const [importOpen, setImportOpen] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const [reviewScores, setReviewScores] = useState<Record<number, string>>({});
+  const [importUpdateExisting, setImportUpdateExisting] = useState(true);
+  const [editingExamId, setEditingExamId] = useState<number | null>(null);
+  const [examEdits, setExamEdits] = useState<Record<number, { title: string; school: string }>>({});
+  const [questionEdits, setQuestionEdits] = useState<Record<number, ExamQuestionEdit[]>>({});
+  const [examBusy, setExamBusy] = useState(false);
+  const [allowDuplicateExam, setAllowDuplicateExam] = useState(false);
 
   const pending = data.submissions.filter((s) => s.needsReview);
   const answerCount = [...answerString].filter((ch) => "12345①②③④⑤".includes(ch)).length;
@@ -1498,6 +1631,13 @@ function ExamsView({
                           answerCount: Number(q.answerCount ?? 1),
                         }))
                     : [],
+                  duplicate:
+                    body.duplicate && typeof body.duplicate === "object"
+                      ? {
+                          kind: String((body.duplicate as { kind?: unknown }).kind ?? ""),
+                          examId: Number((body.duplicate as { examId?: unknown }).examId ?? 0),
+                        }
+                      : null,
                 });
               } catch (err) {
                 setImportFile(null);
@@ -1522,6 +1662,19 @@ function ExamsView({
             {importPreview.warnings.length > 0 && ` · 확인: ${importPreview.warnings.join(" ")}`}
           </p>
         )}
+        {importPreview?.duplicate && (
+          <p className="meta" style={{ margin: "10px 0 0", color: "#b45309" }}>
+            {importPreview.duplicate.kind === "same-content"
+              ? "이미 등록된 파일과 내용이 같아요. 다시 등록해도 중복 회차는 생기지 않아요."
+              : "같은 학교·회차명의 회차가 이미 있어요. 아래 선택대로 처리해요."}
+          </p>
+        )}
+        {importPreview?.duplicate?.kind === "same-title" && (
+          <label className="inline-label" style={{ marginTop: 8 }}>
+            <input type="checkbox" checked={importUpdateExisting} onChange={(e) => setImportUpdateExisting(e.target.checked)} />
+            기존 회차를 이 파일로 업데이트하고 재채점하기 (끄면 등록 차단)
+          </label>
+        )}
         <label className="inline-label" style={{ marginTop: 12 }}>
           <input type="checkbox" checked={importOpen} onChange={(e) => setImportOpen(e.target.checked)} />
           등록하자마자 학생에게 열기
@@ -1544,13 +1697,16 @@ function ExamsView({
                     school: examSchool,
                     deadlineAt: deadline || null,
                     isOpen: importOpen,
+                    onDuplicate: importUpdateExisting ? "update" : "block",
                   }),
                 });
                 setNotice(
                   body.duplicate
                     ? "이미 등록된 파일이라 중복 등록하지 않았어요."
-                    : `자동 등록했어요 (${body.questionCount}문항, ${importOpen ? "열린 회차" : "닫힌 회차"}).` +
-                        (body.rubricSaved === false ? " 채점 기준 저장은 schema_v7.sql 실행 후부터 됩니다." : ""),
+                    : body.updated
+                      ? `기존 회차를 업데이트하고 제출 ${body.regraded ?? 0}건을 재채점했어요.`
+                      : `자동 등록했어요 (${body.questionCount}문항, ${importOpen ? "열린 회차" : "닫힌 회차"}).` +
+                          (body.rubricSaved === false ? " 채점 기준 저장은 schema_v8.sql 실행 후부터 됩니다." : ""),
                 );
                 setImportFile(null);
                 setImportPreview(null);
@@ -1605,7 +1761,7 @@ function ExamsView({
             try {
               const body = await fetchJson("/api/teacher/exams", {
                 method: "POST",
-                body: JSON.stringify({ title, school: examSchool, answerString, qtypes, writtenCount, writtenAnswers, deadlineAt: deadline || null }),
+                body: JSON.stringify({ title, school: examSchool, answerString, qtypes, writtenCount, writtenAnswers, deadlineAt: deadline || null, allowDuplicate: allowDuplicateExam }),
               });
               setTitle("");
               setAnswerString("");
@@ -1674,19 +1830,28 @@ function ExamsView({
             {qtypeMismatch ? " · 개수가 달라 등록할 수 없어요." : ""}
             {" 마감일은 다음 수업일로 넣으면 학부모·학생 화면 숙제 현황에 그대로 보여요. 시간은 수업 시작 전으로 조정하세요."}
           </p>
-          <button className="primary-btn" type="submit" style={{ marginTop: 14 }}>회차 등록</button>
+          <label className="inline-label" style={{ marginTop: 12 }}>
+            <input type="checkbox" checked={allowDuplicateExam} onChange={(e) => setAllowDuplicateExam(e.target.checked)} />
+            같은 학교·제목 회차가 있어도 새로 등록 (중복 허용)
+          </label>
+          <div>
+            <button className="primary-btn" type="submit" style={{ marginTop: 14 }}>회차 등록</button>
+          </div>
         </form>
       </section>
 
       <section className="card list-card">
         {data.exams.length === 0 && <p className="empty-note">등록된 회차가 없어요.</p>}
         {data.exams.map((exam) => (
-          <div className="list-row" key={exam.id}>
+          <div key={exam.id}>
+          <div className="list-row">
             <div className="exam-main">
               <b>{exam.title}</b>
               <div className="meta">
                 {exam.school || "전체 학교"} · {exam.questionCount}문항 · 제출 {exam.submittedCount}/{exam.totalStudents}명
-                {exam.totalStudents > exam.submittedCount ? ` · 미제출 ${exam.totalStudents - exam.submittedCount}명` : exam.totalStudents > 0 ? " · 전원 제출" : ""}
+                {exam.missingStudents.length > 0
+                  ? ` · 미제출 ${exam.missingStudents.map((m) => m.name).join(", ")}`
+                  : exam.totalStudents > 0 ? " · 전원 제출" : ""}
                 {(() => { const d = deadlineInfo(exam.deadlineAt); return d ? ` · ${d.label}` : ""; })()}
               </div>
               {live && (
@@ -1747,11 +1912,259 @@ function ExamsView({
                   {exam.isOpen ? "마감하기" : "다시 열기"}
                 </button>
               )}
+              {live && (
+                <button
+                  className="ghost-btn"
+                  onClick={async () => {
+                    if (editingExamId === exam.id) {
+                      setEditingExamId(null);
+                      return;
+                    }
+                    setEditingExamId(exam.id);
+                    setExamEdits((prev) => ({ ...prev, [exam.id]: { title: exam.title, school: exam.school } }));
+                    if (!questionEdits[exam.id]) {
+                      try {
+                        const body = await fetchJson(`/api/teacher/exams/questions?examId=${exam.id}`);
+                        setQuestionEdits((prev) => ({
+                          ...prev,
+                          [exam.id]: (body.questions as ExamQuestionEdit[]) ?? [],
+                        }));
+                      } catch (err) {
+                        setNotice(err instanceof Error ? err.message : "정답표를 불러오지 못했습니다.");
+                      }
+                    }
+                  }}
+                >
+                  {editingExamId === exam.id ? "수정 닫기" : "수정·정답표"}
+                </button>
+              )}
+              {live && (
+                <button
+                  className="ghost-btn"
+                  style={{ color: "#be123c", borderColor: "#fecdd3" }}
+                  disabled={examBusy}
+                  onClick={async () => {
+                    const ok = window.confirm(
+                      `「${exam.title}」 회차를 삭제할까요?\n\n제출 ${exam.submittedCount}건이 연결돼 있어요. 삭제 전 설정 화면에서 백업 내보내기를 해두는 걸 권해요.\nschema_v8 실행 후에는 휴지통으로 이동해 복원할 수 있고, 실행 전에는 제출 기록까지 영구 삭제돼요.`,
+                    );
+                    if (!ok) return;
+                    if (!window.confirm("정말 삭제할까요?")) return;
+                    setExamBusy(true);
+                    try {
+                      const body = await fetchJson("/api/teacher/exams", {
+                        method: "DELETE",
+                        body: JSON.stringify({ examId: exam.id, confirm: true }),
+                      });
+                      setNotice(body.permanent ? "회차를 영구 삭제했어요." : "회차를 휴지통으로 옮겼어요. 아래 휴지통에서 복원할 수 있어요.");
+                      await onChanged();
+                    } catch (err) {
+                      setNotice(err instanceof Error ? err.message : "삭제하지 못했습니다.");
+                    } finally {
+                      setExamBusy(false);
+                    }
+                  }}
+                >
+                  삭제
+                </button>
+              )}
               <button className="ghost-btn" onClick={onStudentMode}>학생 화면</button>
             </span>
           </div>
+          {live && editingExamId === exam.id && (
+            <div className="pending-block" style={{ margin: "0 18px 16px" }}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <input
+                  className="inline-input"
+                  style={{ minWidth: 220 }}
+                  aria-label="회차 제목"
+                  value={examEdits[exam.id]?.title ?? exam.title}
+                  onChange={(e) =>
+                    setExamEdits((prev) => ({ ...prev, [exam.id]: { title: e.target.value, school: prev[exam.id]?.school ?? exam.school } }))
+                  }
+                />
+                <select
+                  aria-label="대상 학교"
+                  value={examEdits[exam.id]?.school ?? exam.school}
+                  onChange={(e) =>
+                    setExamEdits((prev) => ({ ...prev, [exam.id]: { title: prev[exam.id]?.title ?? exam.title, school: e.target.value } }))
+                  }
+                >
+                  <option>대명여고</option><option>금정여고</option><option>용인고</option><option value="">전체 학교</option>
+                </select>
+                <button
+                  className="ghost-btn"
+                  disabled={examBusy}
+                  onClick={async () => {
+                    setExamBusy(true);
+                    try {
+                      await fetchJson("/api/teacher/exams", {
+                        method: "PATCH",
+                        body: JSON.stringify({
+                          examId: exam.id,
+                          title: examEdits[exam.id]?.title ?? exam.title,
+                          school: examEdits[exam.id]?.school ?? exam.school,
+                        }),
+                      });
+                      setNotice("회차 정보를 수정했어요.");
+                      await onChanged();
+                    } catch (err) {
+                      setNotice(err instanceof Error ? err.message : "수정하지 못했습니다.");
+                    } finally {
+                      setExamBusy(false);
+                    }
+                  }}
+                >
+                  제목·학교 저장
+                </button>
+              </div>
+              <p className="meta" style={{ marginTop: 12 }}>
+                정답표 수정 후 저장하면 기존 제출 전체를 재채점해요. 객관식 복수 정답은 25처럼 이어서 입력하세요.
+                서술형 부분점수를 확정한 답안은 확정 점수를 유지해요.
+              </p>
+              {(questionEdits[exam.id] ?? []).length === 0 ? (
+                <p className="empty-note">정답표를 불러오는 중이에요…</p>
+              ) : (
+                <div style={{ maxHeight: 420, overflowY: "auto", marginTop: 8 }}>
+                  {(questionEdits[exam.id] ?? []).map((q, qi) => (
+                    <div key={q.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "6px 0", borderBottom: "1px solid var(--line)" }}>
+                      <b style={{ minWidth: 64 }}>{q.label}번 · {q.kind}</b>
+                      <input
+                        className="inline-input"
+                        style={{ minWidth: 180 }}
+                        aria-label={`${q.label}번 정답`}
+                        value={q.answer}
+                        onChange={(e) =>
+                          setQuestionEdits((prev) => ({
+                            ...prev,
+                            [exam.id]: (prev[exam.id] ?? []).map((x, i) => (i === qi ? { ...x, answer: e.target.value } : x)),
+                          }))
+                        }
+                      />
+                      <input
+                        className="inline-input"
+                        style={{ width: 90 }}
+                        aria-label={`${q.label}번 배점`}
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={0.1}
+                        value={q.points}
+                        onChange={(e) =>
+                          setQuestionEdits((prev) => ({
+                            ...prev,
+                            [exam.id]: (prev[exam.id] ?? []).map((x, i) => (i === qi ? { ...x, points: Number(e.target.value) } : x)),
+                          }))
+                        }
+                      />
+                      <input
+                        className="inline-input"
+                        style={{ width: 130 }}
+                        aria-label={`${q.label}번 유형`}
+                        value={q.qtype}
+                        onChange={(e) =>
+                          setQuestionEdits((prev) => ({
+                            ...prev,
+                            [exam.id]: (prev[exam.id] ?? []).map((x, i) => (i === qi ? { ...x, qtype: e.target.value } : x)),
+                          }))
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+              <button
+                className="primary-btn"
+                style={{ marginTop: 12 }}
+                disabled={examBusy || (questionEdits[exam.id] ?? []).length === 0}
+                onClick={async () => {
+                  if (!window.confirm("정답표를 저장하고 기존 제출 전체를 재채점할까요?")) return;
+                  setExamBusy(true);
+                  try {
+                    const body = await fetchJson("/api/teacher/exams/questions", {
+                      method: "PATCH",
+                      body: JSON.stringify({
+                        examId: exam.id,
+                        questions: (questionEdits[exam.id] ?? []).map((q) => ({
+                          id: q.id, answer: q.answer, points: q.points, qtype: q.qtype,
+                        })),
+                      }),
+                    });
+                    setNotice(`정답표를 수정하고 제출 ${body.regraded ?? 0}건을 재채점했어요 (만점 ${body.maxScore}점).`);
+                    await onChanged();
+                  } catch (err) {
+                    setNotice(err instanceof Error ? err.message : "재채점하지 못했습니다.");
+                  } finally {
+                    setExamBusy(false);
+                  }
+                }}
+              >
+                정답표 저장 + 재채점
+              </button>
+            </div>
+          )}
+          </div>
         ))}
       </section>
+
+      {live && data.trashExams.length > 0 && (
+        <section className="card list-card">
+          <div className="list-row"><b>휴지통</b><span className="meta">복원하거나 영구 삭제할 수 있어요.</span></div>
+          {data.trashExams.map((exam) => (
+            <div className="list-row" key={exam.id}>
+              <div>
+                <b>{exam.title}</b>
+                <div className="meta">{exam.school || "전체 학교"} · {exam.questionCount}문항 · 제출 {exam.submittedCount}건</div>
+              </div>
+              <span style={{ display: "flex", gap: 8 }}>
+                <button
+                  className="ghost-btn"
+                  disabled={examBusy}
+                  onClick={async () => {
+                    setExamBusy(true);
+                    try {
+                      await fetchJson("/api/teacher/exams", {
+                        method: "PATCH",
+                        body: JSON.stringify({ examId: exam.id, action: "restore" }),
+                      });
+                      setNotice("회차를 복원했어요.");
+                      await onChanged();
+                    } catch (err) {
+                      setNotice(err instanceof Error ? err.message : "복원하지 못했습니다.");
+                    } finally {
+                      setExamBusy(false);
+                    }
+                  }}
+                >
+                  복원
+                </button>
+                <button
+                  className="ghost-btn"
+                  style={{ color: "#be123c", borderColor: "#fecdd3" }}
+                  disabled={examBusy}
+                  onClick={async () => {
+                    if (!window.confirm(`「${exam.title}」를 영구 삭제할까요?\n\n제출 기록까지 모두 지워지고 되돌릴 수 없어요. 먼저 설정에서 백업을 내려받는 걸 권해요.`)) return;
+                    setExamBusy(true);
+                    try {
+                      await fetchJson("/api/teacher/exams", {
+                        method: "DELETE",
+                        body: JSON.stringify({ examId: exam.id, confirm: true, permanent: true }),
+                      });
+                      setNotice("회차를 영구 삭제했어요.");
+                      await onChanged();
+                    } catch (err) {
+                      setNotice(err instanceof Error ? err.message : "삭제하지 못했습니다.");
+                    } finally {
+                      setExamBusy(false);
+                    }
+                  }}
+                >
+                  영구 삭제
+                </button>
+              </span>
+            </div>
+          ))}
+        </section>
+      )}
 
       {live && pending.length > 0 && (
         <section className="card form-card">

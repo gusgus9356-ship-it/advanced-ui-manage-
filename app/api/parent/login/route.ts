@@ -9,6 +9,13 @@ import {
   verifyPassword,
 } from "@/lib/server/auth";
 import { jsonError, readJson } from "@/lib/server/http";
+import {
+  clearLoginFailures,
+  isLoginBlocked,
+  LOGIN_BLOCKED_MESSAGE,
+  loginRateKey,
+  recordLoginFailure,
+} from "@/lib/server/rate-limit";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +29,8 @@ export async function POST(request: Request) {
   const body = await readJson(request);
   const loginId = normalizeLoginId(String(body.loginId ?? ""));
   const code = normalizeParentCode(String(body.code ?? ""));
+  const rateKey = loginRateKey(request, "parent", loginId);
+  if (await isLoginBlocked(rateKey)) return jsonError(LOGIN_BLOCKED_MESSAGE, 429);
 
   const { data: student, error } = await getServiceClient()
     .from("students")
@@ -37,11 +46,14 @@ export async function POST(request: Request) {
 
   if (!student || !student.parent_code_hash) {
     await dummyVerify(code);
+    await recordLoginFailure(rateKey);
     return jsonError("학생 아이디 또는 학부모 코드가 맞지 않습니다.", 401);
   }
   if (!(await verifyPassword(code, String(student.parent_code_hash)))) {
+    await recordLoginFailure(rateKey);
     return jsonError("학생 아이디 또는 학부모 코드가 맞지 않습니다.", 401);
   }
+  await clearLoginFailures(rateKey);
   await setSessionCookie(
     PARENT_COOKIE,
     createSessionToken({ role: "parent", studentId: Number(student.id) }),

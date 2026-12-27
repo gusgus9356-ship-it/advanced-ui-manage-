@@ -34,10 +34,10 @@ export async function notifyTelegramSubmission(args: {
   needsReview: boolean;
   submittedAt?: string | null;
   isResubmit?: boolean;
-}): Promise<void> {
+}): Promise<{ configured: boolean; ok: boolean; status: number | null }> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = process.env.TELEGRAM_CHAT_ID;
-  if (!token || !chatId) return;
+  if (!token || !chatId) return { configured: false, ok: false, status: null };
 
   try {
     let studentLabel = "학생";
@@ -75,7 +75,9 @@ export async function notifyTelegramSubmission(args: {
     if (!res.ok) {
       console.error(`텔레그램 알림 발송 실패 (status ${res.status})`);
     }
+    return { configured: true, ok: res.ok, status: res.status };
   } catch {
     console.error("텔레그램 알림 발송 실패");
+    return { configured: true, ok: false, status: null };
   }
 }
