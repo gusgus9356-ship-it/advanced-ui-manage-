@@ -8,6 +8,7 @@ import {
   selectCurrentHomework,
   summarizeEngramStudents,
 } from "@/lib/dashboard-summary";
+import { engramLevel } from "@/lib/engram-level";
 import type { DashboardData, ParentViewData, StudentExam, StudentExamSection, StudentStats, StudentSummary } from "@/lib/types";
 
 type View = "dashboard" | "overview" | "students" | "exams" | "prediction" | "stats" | "detail" | "settings";
@@ -3477,6 +3478,19 @@ function ParentMode({
   const child = view.student;
   const latest = view.submissions[0];
   const latestRate = latest && latest.maxScore ? Math.round((latest.score / latest.maxScore) * 1000) / 10 : null;
+  const latestEngram = view.submissions.find((s) => s.examTitle.includes("ENGRAM"));
+  const latestEngramRate = latestEngram && latestEngram.maxScore
+    ? Math.round((latestEngram.score / latestEngram.maxScore) * 100)
+    : null;
+  const level = child.engramProgress
+    ? engramLevel({
+        completedDays: child.engramProgress.completed,
+        totalDays: child.engramProgress.total,
+        accuracy: child.engramAccuracy,
+        recentAccuracy: latestEngramRate,
+        types: child.engramTypes,
+      })
+    : null;
 
   return (
     <div className="parent-shell">
@@ -3549,6 +3563,57 @@ function ParentMode({
           );
         })()}
 
+        {child.engramProgress && level && (
+          <section className="card level-card">
+            <div className="level-head">
+              <div>
+                <h3>ENGRAM 수준</h3>
+                <p className="meta">예상 내신 점수와 분리한 유형훈련 수준이에요.</p>
+              </div>
+              <span className="level-stage">{level.stage}{level.provisional ? " · 잠정" : ""}</span>
+            </div>
+            <div className="level-grid">
+              <div className="level-stat">
+                <small>현재 진도</small>
+                <b>{child.engramProgress.currentLabel.replace("ENGRAM ", "")}</b>
+                <span>전체 {child.engramProgress.total}개 DAY 중 {child.engramProgress.completed}개 완료</span>
+              </div>
+              <div className="level-stat">
+                <small>최근 정답률</small>
+                <b>{latestEngramRate !== null ? `${latestEngramRate}%` : "준비 중"}</b>
+                <span>{latestEngram ? `${latestEngram.examTitle.replace("ENGRAM ", "")}${latestEngram.sectionName ? ` ${latestEngram.sectionName}` : ""} 기준` : "첫 DAY를 제출하면 표시돼요"}</span>
+              </div>
+              <div className="level-stat">
+                <small>누적 정답률</small>
+                <b>{child.engramAccuracy !== null ? `${child.engramAccuracy}%` : "준비 중"}</b>
+                <span>{level.description}</span>
+              </div>
+            </div>
+            <div className="level-types">
+              {level.types.map((t) => (
+                <div className="level-type" key={t.label}>
+                  <div className="level-type-head">
+                    <b>{t.label}</b>
+                    <span className={`level-status ${t.status === "강함" ? "strong" : t.status === "보통" ? "normal" : t.status === "보완 필요" ? "weak" : "waiting"}`}>
+                      {t.status}
+                    </span>
+                  </div>
+                  <div className="bar-track">
+                    <span className="bar-fill" style={{ width: `${t.accuracy ?? 0}%`, background: t.accuracy !== null ? barColor(t.accuracy) : "#e5e8eb", display: "block" }} />
+                  </div>
+                  <span className="meta">{t.accuracy !== null ? `정답률 ${t.accuracy}%` : "아직 시작 전"}</span>
+                </div>
+              ))}
+            </div>
+            {view.publishedSummary && (
+              <div className="level-comment">
+                <b>선생님 학습 코멘트</b>
+                <p>{view.publishedSummary}</p>
+              </div>
+            )}
+          </section>
+        )}
+
         <section className="banner parent-banner">
           <div className="banner-title">
             <h2><Icon name="users" size={20} /> {child.name} 학생 학습 리포트</h2>
@@ -3576,17 +3641,6 @@ function ParentMode({
             </div>
           </div>
         </section>
-
-        {child.engramProgress && (
-          <section className="card form-card">
-            <h3>ENGRAM 유형훈련</h3>
-            <p className="meta">
-              진도 {child.engramProgress.completed}/{child.engramProgress.total} · 현재 {child.engramProgress.currentLabel}
-              {child.engramAccuracy !== null ? ` · 정답률 ${child.engramAccuracy}%` : ""}
-              {" · 예상 내신 점수에는 반영되지 않아요."}
-            </p>
-          </section>
-        )}
 
         <div className="chart-grid">
           <section className="card chart-card">
@@ -3649,12 +3703,6 @@ function ParentMode({
           )}
         </section>
 
-        {view.publishedSummary && (
-          <section className="card form-card">
-            <h3>선생님 학습 코멘트</h3>
-            <p>{view.publishedSummary}</p>
-          </section>
-        )}
         <section className="card form-card">
           <div className="detail-head">
             <h3>선생님 리포트</h3>

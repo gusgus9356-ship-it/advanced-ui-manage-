@@ -566,3 +566,30 @@ textarea.written-input { width: 100%; min-height: 108px; resize: vertical; line-
 .homework-row-meta { display: block; }
 .deadline-presets { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .preset-btn { padding: 6px 10px; font-size: 12.5px; }
+
+/* 학부모 ENGRAM 수준 카드 */
+.level-card { margin-bottom: 16px; }
+.level-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.level-head h3 { margin: 0; font-size: 18px; }
+.level-head .meta { margin: 5px 0 0; }
+.level-stage { background: var(--violet-soft); color: var(--violet); border-radius: 999px; padding: 8px 14px; font-size: 14px; font-weight: 800; white-space: nowrap; }
+.level-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 18px; }
+.level-stat { background: #f7f8fa; border-radius: 14px; padding: 14px; min-width: 0; }
+.level-stat small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 700; }
+.level-stat b { display: block; font-size: 20px; margin: 6px 0 4px; line-height: 1.3; word-break: keep-all; }
+.level-stat span { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.5; word-break: keep-all; }
+.level-types { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 18px; }
+.level-type { min-width: 0; }
+.level-type-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.level-status { border-radius: 999px; padding: 3px 9px; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.level-status.strong { background: #d1fae5; color: #047857; }
+.level-status.normal { background: #e0e7ff; color: #4338ca; }
+.level-status.weak { background: #fef3c7; color: #92400e; }
+.level-status.waiting { background: #eef1f4; color: #6b7684; }
+.level-type .meta { display: block; margin-top: 7px; }
+.level-comment { margin-top: 18px; border-top: 1px solid #f0f0f6; padding-top: 14px; }
+.level-comment p { margin: 6px 0 0; line-height: 1.6; }
+@media (max-width: 760px) {
+  .level-grid { grid-template-columns: 1fr; }
+  .level-types { grid-template-columns: repeat(2, 1fr); }
+}
