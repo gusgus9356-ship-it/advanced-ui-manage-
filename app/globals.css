@@ -3,7 +3,7 @@
   --bg: #f7f8fa;
   --card: #ffffff;
   --ink: #191f28;
-  --muted: #8b95a1;
+  --muted: #6b7684;
   --line: #e5e8eb;
   --violet: #191f28;
   --violet-2: #333d4d;
@@ -158,9 +158,9 @@ button:active:not(:disabled) { transform: scale(.98); }
 /* ---------- 대시보드 (시안 레이아웃) ---------- */
 .dash-layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 18px; align-items: start; }
 .dash-main { min-width: 0; }
-.dash-top-row { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 16px; align-items: stretch; }
+.dash-top-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: stretch; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-.card-head h3 { margin: 0; font-size: 16.5px; }
+.card-head h2, .card-head h3 { margin: 0; font-size: 16.5px; }
 .todo-card { padding: 20px 22px; }
 .todo-row {
   display: flex; align-items: center; gap: 11px; width: 100%; text-align: left;
@@ -179,18 +179,12 @@ button:active:not(:disabled) { transform: scale(.98); }
 }
 .todo-label { flex: 1; min-width: 0; font-weight: 600; }
 .todo-row b { font-variant-numeric: tabular-nums; color: #4e5968; }
-.stat-card { padding: 20px 22px; text-align: left; width: 100%; }
-.stat-card:hover { border-color: #c3cad4; }
-.stat-card small { display: flex; align-items: center; gap: 7px; color: #4e5968; font-weight: 700; font-size: 14.5px; }
-.care-dot { width: 8px; height: 8px; border-radius: 50%; background: #e03131; margin-left: auto; }
-.stat-card b { display: block; font-size: 34px; margin-top: 10px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.stat-card span:last-child { display: block; color: var(--muted); font-size: 13px; margin-top: 8px; }
 .dash-section { margin-top: 18px; }
 .dash-section-head {
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
   margin: 26px 0 14px; flex-wrap: wrap;
 }
-.dash-section-head h3 { margin: 0; font-size: 17px; }
+.dash-section-head h2, .dash-section-head h3 { margin: 0; font-size: 17px; }
 .school-legend { display: flex; gap: 16px; color: #6b7684; font-size: 13px; font-weight: 600; flex-wrap: wrap; }
 .exam-progress-row {
   display: grid; grid-template-columns: 190px 1fr 150px; align-items: center; gap: 18px;
@@ -254,7 +248,7 @@ button:active:not(:disabled) { transform: scale(.98); }
 .dash-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; margin-top: 18px; align-items: start; }
 .dash-recent { margin-top: 18px; }
 .chart-card { padding: 22px 24px; }
-.chart-card h3 { margin: 0 0 16px; font-size: 16.5px; }
+.chart-card h2, .chart-card h3 { margin: 0 0 16px; font-size: 16.5px; }
 .chart-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; margin-top: 18px; }
 .dash-row {
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
@@ -274,11 +268,9 @@ button:active:not(:disabled) { transform: scale(.98); }
 /* ---------- KPI / 학생 카드 ---------- */
 .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 18px; }
 .kpi-row.three { grid-template-columns: repeat(3, 1fr); }
-.kpi { padding: 20px 22px; min-height: 134px; }
+.kpi { padding: 20px 22px; }
 .kpi small { color: var(--muted); font-weight: 600; font-size: 13.5px; }
-.kpi-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.kpi-chart { width: 58px; height: 32px; flex: 0 0 58px; }
-.kpi b { display: block; font-size: 34px; margin-top: 2px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.kpi b { display: block; font-size: 34px; margin-top: 8px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .kpi .sub { color: var(--muted); font-size: 13px; margin-top: 7px; }
 
 .student-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 18px; }
@@ -329,8 +321,8 @@ button:active:not(:disabled) { transform: scale(.98); }
 
 /* ---------- 예측 / 통계 / 상세 ---------- */
 .school-group { margin-top: 30px; }
-.school-group h3 { display: flex; align-items: center; gap: 9px; font-size: 17px; margin: 0 0 14px; }
-.school-group h3 span { color: var(--muted); font-size: 13px; font-weight: 600; }
+.school-group h2, .school-group h3 { display: flex; align-items: center; gap: 9px; font-size: 17px; margin: 0 0 14px; }
+.school-group h2 span, .school-group h3 span { color: var(--muted); font-size: 13px; font-weight: 600; }
 .pred-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
 .pred-card { padding: 22px; }
 .pred-head { display: flex; justify-content: space-between; align-items: flex-start; }
@@ -347,7 +339,7 @@ button:active:not(:disabled) { transform: scale(.98); }
 .detail-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
 .select { border: 1px solid var(--line); background: #fff; border-radius: 14px; padding: 12px 16px; font-size: 15px; font-weight: 700; min-width: 240px; }
 .table-card { padding: 24px; margin-top: 18px; overflow-x: auto; }
-.table-card h3 { margin: 0 0 16px; font-size: 16.5px; }
+.table-card h2, .table-card h3 { margin: 0 0 16px; font-size: 16.5px; }
 table { width: 100%; border-collapse: collapse; font-size: 14.5px; min-width: 560px; }
 th { text-align: left; color: var(--muted); font-size: 13px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 td { padding: 14px 12px; border-bottom: 1px solid #f0f0f6; }
@@ -373,7 +365,7 @@ tr:last-child td { border-bottom: 0; }
 .add-form { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
 .add-form input, .add-form select { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 14.5px; background: #fff; }
 .form-card { padding: 24px; margin-top: 18px; }
-.form-card h3 { margin: 0 0 8px; font-size: 16.5px; }
+.form-card h2, .form-card h3 { margin: 0 0 8px; font-size: 16.5px; }
 .form-card .meta { margin: 0 0 16px; }
 .form-grid { display: grid; grid-template-columns: 1fr 180px; gap: 10px; }
 .form-grid input, .form-grid select { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 14.5px; background: #fff; width: 100%; }
@@ -501,8 +493,6 @@ tr:last-child td { border-bottom: 0; }
   .topbar { padding: 0 14px; gap: 14px; }
   .topbar-date { display: none; }
   .main { padding: 22px 16px 48px; }
-  .dash-top-row { grid-template-columns: 1fr 1fr; }
-  .todo-card { grid-column: 1 / -1; }
   .chart-grid, .pred-grid, .dash-grid { grid-template-columns: 1fr; }
   .kpi-row.three { grid-template-columns: 1fr; }
   .form-grid { grid-template-columns: 1fr; }
@@ -525,9 +515,6 @@ tr:last-child td { border-bottom: 0; }
 }
 @media (max-width: 560px) {
   .student-grid, .kpi-row { grid-template-columns: 1fr; }
-  .dash-top-row { grid-template-columns: 1fr 1fr; gap: 12px; }
-  .stat-card { padding: 16px; }
-  .stat-card b { font-size: 27px; }
   .head-actions { width: 100%; }
   .pills { flex: 1; justify-content: space-between; }
   .pill { padding: 8px 12px; font-size: 13.5px; }
@@ -559,13 +546,13 @@ textarea.written-input { width: 100%; min-height: 108px; resize: vertical; line-
 .warn-jump { margin-left: 6px; font: inherit; font-weight: 800; color: inherit; background: none; border: none; text-decoration: underline; cursor: pointer; padding: 6px 2px; }
 
 .wrong-list { margin-top: 18px; text-align: left; }
-.wrong-list h3 { margin: 0 0 6px; font-size: 15px; }
+.wrong-list h2, .wrong-list h3 { margin: 0 0 6px; font-size: 15px; }
 
 /* 숙제 현황 (학부모/학생) */
 .homework-card { margin-bottom: 16px; }
 .homework-card.has-remaining { border-color: #f5d9a8; background: #fffdf7; }
 .homework-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.homework-head h3 { margin: 0; font-size: 18px; }
+.homework-head h2, .homework-head h3 { margin: 0; font-size: 18px; }
 .homework-sub { margin: 6px 0 4px; }
 .homework-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 0; border-bottom: 1px solid #f0f0f6; flex-wrap: wrap; }
 .homework-row:last-child { border-bottom: 0; padding-bottom: 4px; }
@@ -583,7 +570,7 @@ textarea.written-input { width: 100%; min-height: 108px; resize: vertical; line-
 /* 학부모 ENGRAM 수준 카드 */
 .level-card { margin-bottom: 16px; }
 .level-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-.level-head h3 { margin: 0; font-size: 18px; }
+.level-head h2, .level-head h3 { margin: 0; font-size: 18px; }
 .level-head .meta { margin: 5px 0 0; }
 .level-stage { background: var(--violet-soft); color: var(--violet); border-radius: 999px; padding: 8px 14px; font-size: 14px; font-weight: 800; white-space: nowrap; }
 .level-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 14px; margin-top: 18px; }
@@ -641,7 +628,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
 .parent-tab { min-height: 44px; font-size: 15px; }
 .parent-progress-card { margin-bottom: 16px; }
 .parent-progress-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.parent-progress-head h3 { margin: 0; font-size: 17px; }
+.parent-progress-head h2, .parent-progress-head h3 { margin: 0; font-size: 17px; }
 .parent-progress-head .meta { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; }
 .parent-progress-summary { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 14px; align-items: end; margin-top: 16px; }
 .parent-progress-summary small, .parent-rate-grid small { display: block; color: var(--muted); font-size: 12px; font-weight: 700; }
@@ -668,7 +655,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
   .parent-head .back-link, .parent-head .ghost-btn { font-size: 14px; }
   .parent-head .ghost-btn { padding: 8px 12px; border-radius: 10px; }
   .parent-shell .card, .parent-shell .homework-card { padding: 16px; border-radius: 16px; }
-  .homework-head h3 { font-size: 16px; }
+  .homework-head h2, .homework-head h2, .homework-head h3 { font-size: 16px; }
   .homework-head .tag { font-size: 12px; }
   .homework-sub { font-size: 12.5px; line-height: 1.45; }
   .homework-row { flex-wrap: nowrap; gap: 10px; padding: 12px 0 2px; }
@@ -677,7 +664,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
   .homework-row .meta { font-size: 12px; }
   .homework-status { font-size: 12.5px; padding: 7px 10px; }
   .parent-tabs { top: 6px; margin-bottom: 12px; }
-  .parent-progress-head h3 { font-size: 16px; }
+  .parent-progress-head h2, .parent-progress-head h2, .parent-progress-head h3 { font-size: 16px; }
   .level-stage { font-size: 12.5px; padding: 7px 10px; }
   .parent-progress-summary { grid-template-columns: 96px minmax(0, 1fr); gap: 10px; }
   .parent-progress-summary b { font-size: 25px; }
@@ -725,7 +712,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
 .omr-state.done { color: #059669; }
 .omr-state.missing { color: #e11d48; }
 .written-section { margin-top: 18px; }
-.written-section h3 { margin: 0 0 10px; font-size: 16px; }
+.written-section h2, .written-section h3 { margin: 0 0 10px; font-size: 16px; }
 .written-row { display: block; margin-bottom: 14px; }
 .written-row > span { display: block; margin-bottom: 6px; font-weight: 800; font-size: 13px; }
 .written-row.missing > span { color: #e11d48; }
@@ -800,24 +787,51 @@ html, body { overflow-x: hidden; }
 .head-row > * { min-width: 0; }
 @media (max-width: 900px) { .main { max-width: 100vw; } .dash-grid, .chart-grid { grid-template-columns: minmax(0, 1fr); } .stat-school-head > span { text-align: left; } }
 
-/* ENGRAM 교재 책 애니메이션 */
-.textbook-card{display:flex;gap:28px;align-items:center;padding:24px 28px;margin-bottom:18px;overflow:hidden}
-.textbook-book{position:relative;width:132px;aspect-ratio:3/4.1;flex:0 0 auto;perspective:900px}
-.textbook-book img{width:100%;height:100%;object-fit:cover;border-radius:4px 10px 10px 4px;box-shadow:14px 18px 32px rgba(15,23,42,.22);transform:rotateY(-14deg) rotateX(2deg);transform-origin:left center;transition:transform .55s cubic-bezier(.22,1,.36,1),box-shadow .55s}
-.textbook-spine{position:absolute;left:0;top:2%;bottom:2%;width:10px;background:linear-gradient(90deg,rgba(0,0,0,.35),rgba(255,255,255,.18),rgba(0,0,0,.12));border-radius:4px 0 0 4px;z-index:2;transform:rotateY(-14deg);transform-origin:left center;transition:transform .55s cubic-bezier(.22,1,.36,1)}
-.textbook-pages{position:absolute;right:-5px;top:3%;bottom:3%;width:8px;background:repeating-linear-gradient(90deg,#fff 0 1px,#e5e7eb 1px 2px);border-radius:0 4px 4px 0;box-shadow:4px 8px 16px rgba(15,23,42,.14);z-index:-1}
-.textbook-card:hover .textbook-book img,.textbook-card:active .textbook-book img{transform:rotateY(-34deg) rotateX(3deg) translateY(-4px);box-shadow:24px 28px 42px rgba(15,23,42,.26)}
-.textbook-card:hover .textbook-spine,.textbook-card:active .textbook-spine{transform:rotateY(-34deg)}
-.textbook-info small{color:var(--muted);font-weight:700}.textbook-info h3{margin:4px 0 6px;font-size:34px;letter-spacing:.02em}.textbook-info p{margin:0;color:var(--muted);line-height:1.55;word-break:keep-all}
-.textbook-units{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.textbook-units span{padding:6px 10px;border:1px solid var(--line);border-radius:999px;background:#fff;font-size:13px;font-weight:700}
-@media(max-width:640px){.textbook-card{gap:18px;padding:18px}.textbook-book{width:92px}.textbook-info h3{font-size:26px}.textbook-units span{font-size:12px;padding:5px 8px}}
-@media(prefers-reduced-motion:reduce){.textbook-book img,.textbook-spine{transition:none}}
-
 /* 학생 상세 점수 추이 */
 .score-trend-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-.score-trend-head h3 { margin-bottom: 4px; }
+.score-trend-head h2, .score-trend-head h3 { margin-bottom: 4px; font-size: 16.5px; }
 .score-trend-select { min-width: 0; padding: 9px 12px; font-size: 13.5px; border-radius: 10px; }
 .score-trend-legend { display: flex; gap: 18px; margin: 10px 0 2px; color: var(--muted); font-size: 13px; font-weight: 600; }
 .score-trend-legend span { display: inline-flex; align-items: center; gap: 7px; }
 .legend-line { display: inline-block; width: 24px; border-top: 3px solid #0f4c5c; border-radius: 99px; }
 .legend-line.average { border-top: 2px dashed #b0b8c1; }
+
+/* ---------- 검수 12~20: 상태·라벨·터치 타깃 ---------- */
+button:disabled { opacity: .55; cursor: not-allowed; }
+.state-card { padding: 24px; }
+.state-card .meta { margin: 10px 0 18px; }
+.todo-desc { display: block; color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 2px; }
+.tech-details { margin-top: 8px; }
+.tech-details summary { min-height: 44px; display: inline-flex; align-items: center; cursor: pointer; color: #4e5968; font-size: 13.5px; font-weight: 700; }
+.form-field { display: grid; gap: 6px; font-size: 13.5px; font-weight: 700; min-width: 0; }
+.form-field input, .form-field select { width: 100%; }
+.add-form { align-items: end; }
+.add-form .form-field-grow { flex: 1 1 220px; }
+.parent-identity { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 4px 0 14px; }
+.parent-identity h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; }
+.parent-progress-card > h2 { margin: 0; font-size: 17px; }
+.phone-title { font-size: 21px; font-weight: 800; letter-spacing: -.02em; }
+.omr-row:focus { outline: 3px solid rgba(49, 130, 246, .45); outline-offset: -3px; }
+
+/* 터치 타깃 44px: 모바일 학생·학부모 우선, 데스크톱도 과하게 커지지 않는 범위 */
+.back-link { min-height: 44px; display: inline-flex; align-items: center; padding: 10px 2px; }
+.parent-head .back-link { padding: 10px 2px; }
+.pill { min-height: 44px; }
+.icon-btn { width: 44px; height: 44px; }
+.refresh button { width: 44px; height: 44px; }
+.logo, .nav-item, .new-exam-btn { min-height: 44px; }
+.primary-btn, .ghost-btn { min-height: 44px; }
+a.ghost-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: inherit; }
+.phone-top button { min-width: 44px; min-height: 44px; display: grid; place-items: center; }
+.warn-jump { min-height: 44px; padding: 10px 6px; }
+.engram-student-links button { min-height: 44px; padding: 8px 12px; }
+.preset-btn { min-height: 44px; padding: 8px 12px; }
+.todo-row, .recent-all, .homework-row-btn { min-height: 44px; }
+.inline-label { min-height: 44px; }
+.inline-label input[type="checkbox"] { width: 20px; height: 20px; flex: 0 0 20px; }
+.add-form input, .add-form select, .form-grid input, .form-grid select,
+.inline-input, .select, input[type="datetime-local"], input[type="file"] { min-height: 44px; }
+@media (max-width: 380px) {
+  .omr-head, .omr-row { grid-template-columns: 34px repeat(5, minmax(44px, 1fr)) 30px; }
+  .omr-bubble { width: 44px; height: 44px; }
+}

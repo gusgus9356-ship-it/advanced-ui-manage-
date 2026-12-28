@@ -4,6 +4,7 @@ import { checkPipelineSyncSecret } from "@/lib/server/auth";
 import { jsonError, readJson, requireTeacher } from "@/lib/server/http";
 import { selectSections } from "@/lib/server/sections";
 import { deriveQuestionMetadata, hasQuestionMetadata } from "@/lib/server/question-metadata";
+import { selectAllRows } from "@/lib/server/paginate";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 import {
   buildWeaknessStats,
@@ -57,20 +58,28 @@ export async function POST(request: Request) {
     return jsonError("파이프라인 인증으로는 테스트 학생만 분석할 수 있습니다.", 403);
   }
 
-  let submissionsQuery = await db
-    .from("submissions")
-    .select("id,exam_id,section_id,submitted_at")
-    .eq("student_id", studentId)
-    .order("submitted_at", { ascending: true });
-  if (submissionsQuery.error && submissionsQuery.error.message.includes("section_id")) {
-    submissionsQuery = (await db
-      .from("submissions")
-      .select("id,exam_id,submitted_at")
-      .eq("student_id", studentId)
-      .order("submitted_at", { ascending: true })) as typeof submissionsQuery;
+  let submissions: Row[];
+  try {
+    submissions = (await selectAllRows(db, "submissions", "id,exam_id,section_id,submitted_at", {
+      order: [{ column: "submitted_at", ascending: true }],
+      apply: (query) => query.eq("student_id", studentId),
+    })) as Row[];
+  } catch (err) {
+    if (!(err instanceof Error) || !err.message.includes("section_id")) {
+      return jsonError(err instanceof Error ? err.message : "제출 조회 실패", 500);
+    }
+    try {
+      submissions = (await selectAllRows(db, "submissions", "id,exam_id,submitted_at", {
+        order: [{ column: "submitted_at", ascending: true }],
+        apply: (query) => query.eq("student_id", studentId),
+      })) as Row[];
+    } catch (fallbackErr) {
+      return jsonError(
+        fallbackErr instanceof Error ? fallbackErr.message : "제출 조회 실패",
+        500,
+      );
+    }
   }
-  if (submissionsQuery.error) return jsonError(`제출 조회 실패: ${submissionsQuery.error.message}`, 500);
-  let submissions = (submissionsQuery.data ?? []) as unknown as Row[];
   if (examId) submissions = submissions.filter((s) => Number(s.exam_id) === examId);
   if (sectionId) submissions = submissions.filter((s) => Number(s.section_id) === sectionId);
   if (submissions.length === 0) {
@@ -79,41 +88,40 @@ export async function POST(request: Request) {
 
   const submissionIds = submissions.map((s) => Number(s.id));
   const examIds = [...new Set(submissions.map((s) => Number(s.exam_id)))];
-  const [{ data: exams }, { sections }, { data: answers }] = await Promise.all([
-    db.from("exams").select("id,title").in("id", examIds),
+  const [exams, { sections }, answers] = await Promise.all([
+    selectAllRows(db, "exams", "id,title", { apply: (query) => query.in("id", examIds) }),
     selectSections(db).catch(() => ({ sections: [], available: false })),
-    db
-      .from("submission_answers")
-      .select("submission_id,question_id,answer,is_correct,earned,needs_review")
-      .in("submission_id", submissionIds),
+    selectAllRows(
+      db,
+      "submission_answers",
+      "submission_id,question_id,answer,is_correct,earned,needs_review",
+      { apply: (query) => query.in("submission_id", submissionIds) },
+    ),
   ]);
-  const examTitle = new Map((exams ?? []).map((e) => [Number(e.id), String(e.title)]));
+  const examTitle = new Map(exams.map((e) => [Number(e.id), String(e.title)]));
   const sectionName = new Map(sections.map((s) => [s.id, s.name]));
   const submissionById = new Map(submissions.map((s) => [Number(s.id), s]));
 
-  const questionIds = [...new Set((answers ?? []).map((a) => Number(a.question_id)))];
-  let questionsQuery = await db
-    .from("exam_questions")
-    .select("id,number,label,kind,answer,qtype,points,difficulty,source,metadata")
-    .in("id", questionIds);
-  if (questionsQuery.error) {
-    questionsQuery = (await db
-      .from("exam_questions")
-      .select("id,number,label,kind,answer,qtype,points,difficulty,source")
-      .in("id", questionIds)) as typeof questionsQuery;
+  const questionIds = [...new Set(answers.map((a) => Number(a.question_id)))];
+  let questionRows: Row[] = [];
+  for (const columns of [
+    "id,number,label,kind,answer,qtype,points,difficulty,source,metadata",
+    "id,number,label,kind,answer,qtype,points,difficulty,source",
+    "id,number,label,kind,answer,qtype,points",
+  ]) {
+    try {
+      questionRows = (await selectAllRows(db, "exam_questions", columns, {
+        apply: (query) => query.in("id", questionIds),
+      })) as Row[];
+      break;
+    } catch {
+      // metadata/difficulty/source 컬럼이 없는 구 스키마면 좁은 컬럼으로 재시도
+    }
   }
-  if (questionsQuery.error) {
-    questionsQuery = (await db
-      .from("exam_questions")
-      .select("id,number,label,kind,answer,qtype,points")
-      .in("id", questionIds)) as typeof questionsQuery;
-  }
-  const questionById = new Map(
-    ((questionsQuery.data ?? []) as unknown as Row[]).map((q) => [Number(q.id), q]),
-  );
+  const questionById = new Map(questionRows.map((q) => [Number(q.id), q]));
 
   const items: WeaknessItemInput[] = [];
-  for (const answer of (answers ?? []) as unknown as Row[]) {
+  for (const answer of answers as Row[]) {
     const submission = submissionById.get(Number(answer.submission_id));
     const question = questionById.get(Number(answer.question_id));
     if (!submission || !question) continue;
@@ -229,16 +237,9 @@ export async function POST(request: Request) {
     }
   }
 
-  // 학부모 공개 중인 이전 분석이 있으면 새 분석이 공개 상태를 이어받아
-  // 옛 코멘트·리포트가 계속 표시되지 않게 한다.
-  const { data: previouslyPublished } = await db
-    .from("student_weakness_analyses")
-    .select("id")
-    .eq("student_id", studentId)
-    .eq("published", true)
-    .limit(1)
-    .maybeSingle();
-  const publishNew = Boolean(previouslyPublished);
+  // 새 분석은 공개 상태를 상속받지 않는다. 학부모 화면에는 선생님이
+  // PATCH로 명시적으로 공개한 분석만 표시된다.
+  const publishNew = false;
   const { data: saved, error: saveError } = await db
     .from("student_weakness_analyses")
     .insert({
@@ -255,13 +256,6 @@ export async function POST(request: Request) {
     })
     .select("id,created_at")
     .single();
-  if (saved && publishNew) {
-    await db
-      .from("student_weakness_analyses")
-      .update({ published: false })
-      .eq("student_id", studentId)
-      .neq("id", saved.id);
-  }
   return NextResponse.json({
     ok: true,
     cached: false,
@@ -285,30 +279,36 @@ export async function PATCH(request: Request) {
   const body = await readJson(request);
   const analysisId = Number(body.analysisId);
   if (!analysisId) return jsonError("analysisId가 필요합니다.");
+  const publish = Boolean(body.published);
   const db = getServiceClient();
-  const { data: target } = await db
+  const { data: target, error: targetError } = await db
     .from("student_weakness_analyses")
     .select("student_id")
     .eq("id", analysisId)
     .maybeSingle();
-  const { error } = await db
-    .from("student_weakness_analyses")
-    .update({ published: Boolean(body.published) })
-    .eq("id", analysisId);
-  if (!error && body.published && target) {
-    await db
+  if (targetError) {
+    return jsonError(
+      targetError.message.includes("student_weakness_analyses")
+        ? "schema_v9.sql을 먼저 실행해주세요."
+        : `분석 조회 실패: ${targetError.message}`,
+      500,
+    );
+  }
+  if (!target) return jsonError("분석을 찾을 수 없습니다.", 404);
+  if (publish) {
+    // 다른 공개본을 먼저 내린다. 뒤 단계가 실패해도 미공개 분석이
+    // 학부모에게 새는 상태는 되지 않는다.
+    const { error: unpublishError } = await db
       .from("student_weakness_analyses")
       .update({ published: false })
       .eq("student_id", target.student_id)
       .neq("id", analysisId);
+    if (unpublishError) return jsonError(`공개 설정 실패: ${unpublishError.message}`, 500);
   }
-  if (error) {
-    return jsonError(
-      error.message.includes("student_weakness_analyses")
-        ? "schema_v9.sql을 먼저 실행해주세요."
-        : `공개 설정 실패: ${error.message}`,
-      500,
-    );
-  }
-  return NextResponse.json({ ok: true, published: Boolean(body.published) });
+  const { error } = await db
+    .from("student_weakness_analyses")
+    .update({ published: publish })
+    .eq("id", analysisId);
+  if (error) return jsonError(`공개 설정 실패: ${error.message}`, 500);
+  return NextResponse.json({ ok: true, published: publish });
 }

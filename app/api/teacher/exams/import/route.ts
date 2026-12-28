@@ -4,6 +4,7 @@ import { checkPipelineSyncSecret, teacherSession } from "@/lib/server/auth";
 import { jsonError, readJson } from "@/lib/server/http";
 import { regradeExam } from "@/lib/server/regrade";
 import { replaceSections, sectionDefsFromBody, type SectionDef } from "@/lib/server/sections";
+import { selectAllRows } from "@/lib/server/paginate";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 import type { QuestionMetadata } from "@/lib/server/question-metadata";
 import { parseVerifiedMarkdown } from "@/lib/server/verified";
@@ -156,17 +157,24 @@ export async function POST(request: Request) {
         { status: 409 },
       );
     }
-    const updated = await updateExistingExam(db, Number(sameTitle.id), {
-      title,
-      school,
-      isOpen,
-      deadlineAt,
-      fileName,
-      sourceHash,
-      questions: parsed.questions,
-      sections: sectionResult.sections,
-    });
-    return NextResponse.json({ ok: true, duplicate: false, updated: true, ...updated, ...summary });
+    try {
+      const updated = await updateExistingExam(db, Number(sameTitle.id), {
+        title,
+        school,
+        isOpen,
+        deadlineAt,
+        fileName,
+        sourceHash,
+        questions: parsed.questions,
+        sections: sectionResult.sections,
+      });
+      return NextResponse.json({ ok: true, duplicate: false, updated: true, ...updated, ...summary });
+    } catch (err) {
+      return jsonError(
+        err instanceof Error ? err.message : "기존 회차 업데이트에 실패했습니다.",
+        500,
+      );
+    }
   }
 
   const examRow: Record<string, unknown> = {
@@ -300,12 +308,16 @@ async function updateExistingExam(
   metadataSaved: boolean;
   savedSections: { id: number; name: string; startNumber: number; endNumber: number }[];
 }> {
-  const { data: oldRows } = await db
-    .from("exam_questions")
-    .select("id,number,label,kind,answer,qtype,points")
-    .eq("exam_id", examId)
-    .order("number", { ascending: true });
-  const oldByNumber = new Map((oldRows ?? []).map((q) => [Number(q.number), q]));
+  const oldRows = await selectAllRows(
+    db,
+    "exam_questions",
+    "id,number,label,kind,answer,qtype,points",
+    {
+      order: [{ column: "number", ascending: true }],
+      apply: (query) => query.eq("exam_id", examId),
+    },
+  );
+  const oldByNumber = new Map(oldRows.map((q) => [Number(q.number), q]));
   let rubricSaved = true;
   let metadataSaved = true;
 
@@ -346,7 +358,7 @@ async function updateExistingExam(
   }
   // 새 파일에서 사라진 문항: 제출 답안이 없을 때만 지운다.
   const newNumbers = new Set(args.questions.map((q) => q.number));
-  for (const old of oldRows ?? []) {
+  for (const old of oldRows) {
     if (newNumbers.has(Number(old.number))) continue;
     const { count } = await db
       .from("submission_answers")
@@ -394,7 +406,7 @@ async function updateExistingExam(
   const regraded = await regradeExam(
     db,
     examId,
-    (oldRows ?? []).map((q) => ({
+    oldRows.map((q) => ({
       id: Number(q.id),
       label: String(q.label),
       kind: String(q.kind),

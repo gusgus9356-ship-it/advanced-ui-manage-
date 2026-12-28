@@ -13,6 +13,7 @@ import {
   sequentialAccess,
   type ExamSectionRow,
 } from "@/lib/server/sections";
+import { selectAllRows } from "@/lib/server/paginate";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 
 export const dynamic = "force-dynamic";
@@ -32,32 +33,49 @@ export async function GET() {
   const { data: student } = await db.from("students").select("id,school").eq("id", studentId).maybeSingle();
   if (!student) return jsonError("학생 정보를 찾을 수 없습니다.", 404);
 
-  // deadline_at(schema_v6.sql)이 아직 없으면 마감일 없이 조회한다
-  let examsQuery = await db
-    .from("exams")
-    .select("id,title,school,is_open,deadline_at")
-    .order("created_at", { ascending: false });
-  if (examsQuery.error && examsQuery.error.message.includes("deadline_at")) {
-    examsQuery = await db
-      .from("exams")
-      .select("id,title,school,is_open")
-      .order("created_at", { ascending: false }) as typeof examsQuery;
+  // deadline_at/deleted_at/submit_count 컬럼이 없는 구 스키마면 그 컬럼만 빼고 조회한다.
+  // 휴지통(deleted_at) 회차는 학생에게 보이지 않는다.
+  const fetchWithOptionalColumns = async (
+    table: string,
+    columns: string[],
+    optional: string[],
+    options: Parameters<typeof selectAllRows>[3],
+  ): Promise<Record<string, unknown>[]> => {
+    let cols = [...columns];
+    for (;;) {
+      try {
+        return await selectAllRows(db, table, cols.join(","), options);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const missing = optional.find((column) => cols.includes(column) && message.includes(column));
+        if (!missing) throw err;
+        cols = cols.filter((column) => column !== missing);
+      }
+    }
+  };
+  let exams: Record<string, unknown>[];
+  let submissions: Record<string, unknown>[];
+  try {
+    exams = (
+      await fetchWithOptionalColumns(
+        "exams",
+        ["id", "title", "school", "is_open", "deadline_at", "deleted_at"],
+        ["deadline_at", "deleted_at"],
+        { order: [{ column: "created_at", ascending: false }] },
+      )
+    ).filter((exam) => !exam.deleted_at);
+    submissions = await fetchWithOptionalColumns(
+      "submissions",
+      ["id", "exam_id", "score", "max_score", "needs_review", "submitted_at", "section_id", "submit_count"],
+      ["section_id", "submit_count"],
+      {
+        order: [{ column: "submitted_at", ascending: false }],
+        apply: (query) => query.eq("student_id", studentId),
+      },
+    );
+  } catch (err) {
+    return jsonError(err instanceof Error ? err.message : "회차 조회 실패", 500);
   }
-  const { data: exams, error } = examsQuery;
-  let submissionsQuery = await db
-    .from("submissions")
-    .select("id,exam_id,score,max_score,needs_review,submitted_at,section_id")
-    .eq("student_id", studentId)
-    .order("submitted_at", { ascending: false });
-  if (submissionsQuery.error && submissionsQuery.error.message.includes("section_id")) {
-    submissionsQuery = (await db
-      .from("submissions")
-      .select("id,exam_id,score,max_score,needs_review,submitted_at")
-      .eq("student_id", studentId)
-      .order("submitted_at", { ascending: false })) as typeof submissionsQuery;
-  }
-  const submissions = submissionsQuery.data;
-  if (error) return jsonError(`회차 조회 실패: ${error.message}`, 500);
 
   const { sections: allSections } = await selectSections(db).catch(() => ({
     sections: [] as ExamSectionRow[],
@@ -72,7 +90,7 @@ export async function GET() {
   const submissionByExam = new Map<number, Record<string, unknown>>();
   const submissionBySection = new Map<number, Record<string, unknown>>();
   const submittedExamIds = new Set<number>();
-  for (const sub of submissions ?? []) {
+  for (const sub of submissions) {
     const examId = Number(sub.exam_id);
     submittedExamIds.add(examId);
     const sectionId = (sub as { section_id?: number | null }).section_id;
@@ -86,12 +104,12 @@ export async function GET() {
   }
 
   const engramSteps = buildEngramSequence(
-    (exams ?? []).map((e) => ({ id: Number(e.id), title: String(e.title), isOpen: Boolean(e.is_open) })),
+    exams.map((e) => ({ id: Number(e.id), title: String(e.title), isOpen: Boolean(e.is_open) })),
     sectionsByExam,
   );
   const accessBySection = sequentialAccess(engramSteps, new Set(submissionBySection.keys()));
 
-  const visible = (exams ?? []).filter((e) => {
+  const visible = exams.filter((e) => {
     const examSections = sectionsByExam.get(Number(e.id)) ?? [];
     const hasOpenSection = examSections.some(
       (section) =>
@@ -119,32 +137,44 @@ export async function GET() {
     return 0;
   });
   const examIds = visible.map((e) => e.id);
-  const submissionIds = (submissions ?? []).map((s) => Number(s.id));
-  const [{ data: questions }, { data: myAnswers }] = await Promise.all([
+  const submissionIds = submissions.map((s) => Number(s.id));
+  const [questions, myAnswers] = await Promise.all([
     examIds.length
-      ? db
-          .from("exam_questions")
-          .select("id,exam_id,number,label,kind,qtype,points,answer")
-          .in("exam_id", examIds)
-          .order("number", { ascending: true })
-      : Promise.resolve({ data: [] as Record<string, unknown>[] }),
+      ? selectAllRows(db, "exam_questions", "id,exam_id,number,label,kind,qtype,points,answer", {
+          order: [{ column: "number", ascending: true }],
+          apply: (query) => query.in("exam_id", examIds),
+        })
+      : Promise.resolve([] as Record<string, unknown>[]),
     submissionIds.length
-      ? db
-          .from("submission_answers")
-          .select("submission_id,question_id,answer,is_correct,earned,needs_review")
-          .in("submission_id", submissionIds)
-      : Promise.resolve({ data: [] as Record<string, unknown>[] }),
+      ? selectAllRows(
+          db,
+          "submission_answers",
+          "submission_id,question_id,answer,is_correct,earned,needs_review",
+          { apply: (query) => query.in("submission_id", submissionIds) },
+        )
+      : Promise.resolve([] as Record<string, unknown>[]),
   ]);
   const answersBySubmission = new Map<number, Record<string, unknown>[]>();
-  for (const a of myAnswers ?? []) {
+  for (const a of myAnswers) {
     const key = Number(a.submission_id);
     answersBySubmission.set(key, [...(answersBySubmission.get(key) ?? []), a as Record<string, unknown>]);
   }
 
+  const MAX_SUBMISSIONS = 3;
+  const remainingOf = (row: Record<string, unknown> | undefined): number | null => {
+    if (!row) return MAX_SUBMISSIONS;
+    if (!("submit_count" in row)) return null; // schema_v11 전에는 횟수를 모른다
+    return Math.max(0, MAX_SUBMISSIONS - Math.max(1, Number(row.submit_count) || 1));
+  };
+  const deadlinePassed = (e: Record<string, unknown>): boolean =>
+    engramUnit(String(e.title)) === null &&
+    Boolean(e.deadline_at) &&
+    new Date(String(e.deadline_at)).getTime() < Date.now();
+
   return NextResponse.json({
     ok: true,
     exams: visible.map((e) => {
-      const examQuestions = (questions ?? []).filter((q) => Number(q.exam_id) === Number(e.id));
+      const examQuestions = questions.filter((q) => Number(q.exam_id) === Number(e.id));
       const sub = submissionByExam.get(Number(e.id));
       const subAnswers = sub ? answersBySubmission.get(Number(sub.id)) ?? [] : [];
       const answerByQuestion = new Map(subAnswers.map((a) => [Number(a.question_id), a]));
@@ -156,7 +186,13 @@ export async function GET() {
         if (!a || a.needs_review) return false;
         return normalizeTextAnswer(String(a.answer ?? "")) !== normalizeTextAnswer(String(q.answer ?? ""));
       });
-      const editable = Boolean(sub) && Boolean(e.is_open) && !teacherConfirmed;
+      const remainingSubmissions = remainingOf(sub);
+      const editable =
+        Boolean(sub) &&
+        Boolean(e.is_open) &&
+        !deadlinePassed(e) &&
+        !teacherConfirmed &&
+        remainingSubmissions !== 0;
       const examSections = sectionsByExam.get(Number(e.id)) ?? [];
       const publicQuestion = (q: Record<string, unknown>) => ({
         id: Number(q.id),
@@ -181,8 +217,16 @@ export async function GET() {
           maxScore: Number(row.max_score),
           needsReview: Boolean(row.needs_review),
           submittedAt: String(row.submitted_at ?? ""),
-          editable: canEdit,
-          editBlockedReason: canEdit ? "" : blockedReason,
+          submissionCount: "submit_count" in row ? Math.max(1, Number(row.submit_count) || 1) : null,
+          remainingSubmissions: remainingOf(row),
+          maxSubmissions: MAX_SUBMISSIONS,
+          editable: canEdit && remainingOf(row) !== 0,
+          editBlockedReason:
+            canEdit && remainingOf(row) === 0
+              ? "제출 횟수를 모두 사용해서 더 이상 수정할 수 없어요."
+              : canEdit
+                ? ""
+                : blockedReason,
           answers: Object.fromEntries(rowAnswers.map((a) => [String(a.question_id), String(a.answer ?? "")])),
           details: scopedQuestions.map((q) => {
             const a = byQuestion.get(Number(q.id));
@@ -220,7 +264,7 @@ export async function GET() {
           ? "section-closed"
           : sectionState(
               engramUnit(String(e.title)) !== null ? { ...section, deadlineAt: null } : section,
-              Boolean(e.is_open),
+              Boolean(e.is_open) && !deadlinePassed(e),
             );
         const canEdit = state === "open" && !confirmed;
         const lockedReason = sequentialLocked
@@ -255,7 +299,7 @@ export async function GET() {
         isOpen:
           engramUnit(String(e.title)) !== null && sectionViews.length > 0
             ? sectionViews.some((section) => section.isOpen)
-            : Boolean(e.is_open),
+            : Boolean(e.is_open) && !deadlinePassed(e),
         deadlineAt:
           engramUnit(String(e.title)) !== null
             ? null
@@ -271,12 +315,18 @@ export async function GET() {
               maxScore: Number(sub.max_score),
               needsReview: Boolean(sub.needs_review),
               submittedAt: String(sub.submitted_at ?? ""),
+              submissionCount:
+                "submit_count" in sub ? Math.max(1, Number(sub.submit_count) || 1) : null,
+              remainingSubmissions,
+              maxSubmissions: MAX_SUBMISSIONS,
               editable,
               editBlockedReason: editable
                 ? ""
-                : !e.is_open
-                  ? "마감된 회차라 답을 수정할 수 없어요."
-                  : "선생님이 서술형 채점을 확정해서 답을 수정할 수 없어요.",
+                : remainingSubmissions === 0
+                  ? "제출 횟수를 모두 사용해서 더 이상 수정할 수 없어요."
+                  : !e.is_open || deadlinePassed(e)
+                    ? "마감된 회차라 답을 수정할 수 없어요."
+                    : "선생님이 서술형 채점을 확정해서 답을 수정할 수 없어요.",
               answers: Object.fromEntries(
                 subAnswers.map((a) => [String(a.question_id), String(a.answer ?? "")]),
               ),

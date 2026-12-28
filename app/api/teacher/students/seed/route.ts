@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { generateLoginId } from "@/lib/server/auth";
 import { jsonError, requireTeacher } from "@/lib/server/http";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 
@@ -51,6 +52,8 @@ export async function POST() {
         grade: "",
         class_name: "",
         notes: "",
+        // 예측할 수 없는 무작위 아이디를 함께 발급한다.
+        login_id: generateLoginId(),
       })),
     );
     if (error) return jsonError(`학생 일괄 등록 실패: ${error.message}`, 500);

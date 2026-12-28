@@ -35,17 +35,25 @@ export async function POST(request: Request) {
     .eq("submission_id", submissionId);
   if (ansError || !answers) return jsonError(`답안 조회 실패: ${ansError?.message ?? ""}`, 500);
 
-  const { data: questions } = await db
+  const { data: questions, error: qError } = await db
     .from("exam_questions")
     .select("id,points")
     .in("id", answers.map((a) => a.question_id));
-  const pointsById = new Map((questions ?? []).map((q) => [Number(q.id), Number(q.points)]));
+  if (qError || !questions) return jsonError(`문항 조회 실패: ${qError?.message ?? ""}`, 500);
+  const pointsById = new Map(questions.map((q) => [Number(q.id), Number(q.points)]));
 
-  let score = 0;
-  let needsReview = false;
+  // 전체 결정을 먼저 검증한다. 하나라도 틀리면 아무것도 적용하지 않는다.
+  interface Planned {
+    answerId: number;
+    earned: number;
+    review: boolean;
+    changed: boolean;
+  }
+  const planned: Planned[] = [];
   for (const a of answers) {
     let earned = Number(a.earned);
     let review = Boolean(a.needs_review);
+    let changed = false;
     if (String(a.id) in decisions) {
       const decision = decisions[String(a.id)];
       const points = pointsById.get(Number(a.question_id)) ?? 0;
@@ -54,28 +62,45 @@ export async function POST(request: Request) {
           return jsonError(`부분점수는 0점부터 ${points}점 사이로 입력하세요.`);
         }
         earned = Math.round(decision * 100) / 100;
-      } else {
+      } else if (typeof decision === "boolean") {
         earned = decision ? points : 0;
+      } else {
+        return jsonError("채점 결정은 true/false 또는 부분점수 숫자여야 해요.");
       }
-      const correct = points > 0 && earned >= points;
       review = false;
-      const { error } = await db
-        .from("submission_answers")
-        .update({ is_correct: correct, earned, needs_review: false })
-        .eq("id", a.id);
-      if (error) return jsonError(`채점 반영 실패: ${error.message}`, 500);
+      changed = true;
     }
-    score += earned;
-    needsReview = needsReview || review;
+    planned.push({ answerId: Number(a.id), earned, review, changed });
   }
-  score = Math.round(score * 100) / 100;
+  const pointsByAnswerId = new Map(
+    answers.map((a) => [Number(a.id), pointsById.get(Number(a.question_id)) ?? 0]),
+  );
+  for (const item of planned) {
+    if (!item.changed) continue;
+    const points = pointsByAnswerId.get(item.answerId) ?? 0;
+    const { error } = await db
+      .from("submission_answers")
+      .update({
+        is_correct: points > 0 && item.earned >= points,
+        earned: item.earned,
+        needs_review: false,
+      })
+      .eq("id", item.answerId);
+    if (error) return jsonError(`채점 반영 실패: ${error.message}`, 500);
+  }
+  const score = Math.round(planned.reduce((sum, item) => sum + item.earned, 0) * 100) / 100;
+  const needsReview = planned.some((item) => item.review);
   const { error: subError } = await db
     .from("submissions")
     .update({ score, needs_review: needsReview })
     .eq("id", submissionId);
   if (subError) return jsonError(`점수 반영 실패: ${subError.message}`, 500);
   if (submission.assessment_id) {
-    await db.from("assessments").update({ score }).eq("id", submission.assessment_id);
+    const { error: assessmentError } = await db
+      .from("assessments")
+      .update({ score })
+      .eq("id", submission.assessment_id);
+    if (assessmentError) return jsonError(`기록 점수 반영 실패: ${assessmentError.message}`, 500);
   }
   return NextResponse.json({ ok: true, score, needsReview });
 }

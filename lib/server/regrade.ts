@@ -1,9 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { gradeSubmission, normalizeTextAnswer, type GradableQuestion } from "./grading";
+import { selectAllRows } from "./paginate";
 import { questionsInSection, selectSections } from "./sections";
 
 interface Row {
   [key: string]: unknown;
+}
+
+function mustOk(error: { message: string } | null, label: string): void {
+  if (error) throw new Error(`${label} 실패: ${error.message}`);
 }
 
 /**
@@ -14,18 +19,24 @@ interface Row {
  *   needs_review=false)은 확정 점수를 유지한다.
  * - submissions / assessments / wrong_answers를 함께 갱신하고,
  *   기존 오답 분석은 낡은 내용이 되므로 지운다.
+ * - 모든 제출의 재채점 결과를 먼저 계산(검증)한 뒤 적용한다.
+ *   적용 중 오류는 삼키지 않고 던져 호출 쪽이 실패로 알 수 있게 한다.
+ *   (DB 트랜잭션이 없어 중간 실패 시 일부만 적용될 수 있다. 다시 실행하면 수렴한다.)
  */
 export async function regradeExam(
   db: SupabaseClient,
   examId: number,
   oldQuestions?: GradableQuestion[],
 ): Promise<{ submissionCount: number; maxScore: number }> {
-  const { data: questionRows, error: qError } = await db
-    .from("exam_questions")
-    .select("id,number,label,kind,answer,qtype,points")
-    .eq("exam_id", examId)
-    .order("number", { ascending: true });
-  if (qError || !questionRows) throw new Error(`문항 조회 실패: ${qError?.message ?? ""}`);
+  const questionRows = await selectAllRows(
+    db,
+    "exam_questions",
+    "id,number,label,kind,answer,qtype,points",
+    {
+      order: [{ column: "number", ascending: true }],
+      apply: (query) => query.eq("exam_id", examId),
+    },
+  );
   const questions: (GradableQuestion & { number: number })[] = questionRows.map((q) => ({
     id: Number(q.id),
     number: Number(q.number),
@@ -39,35 +50,55 @@ export async function regradeExam(
   const oldById = new Map((oldQuestions ?? []).map((q) => [q.id, q]));
   const questionById = new Map(questions.map((q) => [q.id, q]));
 
-  const { data: exam } = await db.from("exams").select("title").eq("id", examId).maybeSingle();
+  const { data: exam, error: examError } = await db
+    .from("exams")
+    .select("title")
+    .eq("id", examId)
+    .maybeSingle();
+  mustOk(examError, "회차 조회");
   const examTitle = String(exam?.title ?? "");
 
-  let submissionsQuery = await db
-    .from("submissions")
-    .select("id,student_id,assessment_id,section_id")
-    .eq("exam_id", examId);
-  if (submissionsQuery.error && submissionsQuery.error.message.includes("section_id")) {
-    submissionsQuery = (await db
-      .from("submissions")
-      .select("id,student_id,assessment_id")
-      .eq("exam_id", examId)) as typeof submissionsQuery;
+  let submissions: Row[];
+  try {
+    submissions = (await selectAllRows(
+      db,
+      "submissions",
+      "id,student_id,assessment_id,section_id",
+      { apply: (query) => query.eq("exam_id", examId) },
+    )) as Row[];
+  } catch (err) {
+    if (!(err instanceof Error) || !err.message.includes("section_id")) throw err;
+    submissions = (await selectAllRows(db, "submissions", "id,student_id,assessment_id", {
+      apply: (query) => query.eq("exam_id", examId),
+    })) as Row[];
   }
-  const { data: submissions, error: sError } = submissionsQuery;
-  if (sError) throw new Error(`제출 조회 실패: ${sError.message}`);
   const { sections } = await selectSections(db, [examId]).catch(() => ({
     sections: [],
     available: false,
   }));
   const sectionById = new Map(sections.map((section) => [section.id, section]));
 
-  for (const sub of submissions ?? []) {
-    const { data: prevAnswers } = await db
-      .from("submission_answers")
-      .select("id,question_id,answer,is_correct,earned,needs_review")
-      .eq("submission_id", sub.id);
-    const prevByQuestion = new Map((prevAnswers ?? []).map((a) => [Number(a.question_id), a]));
+  // 1단계: 전부 읽고 계산만 한다. 여기서 실패하면 아무것도 바뀌지 않는다.
+  interface Plan {
+    submission: Row;
+    details: ReturnType<typeof gradeSubmission>["details"];
+    gradedMaxScore: number;
+    prevByQuestion: Map<number, Row>;
+    staleAnswerIds: number[];
+    score: number;
+    needsReview: boolean;
+  }
+  const plans: Plan[] = [];
+  for (const sub of submissions) {
+    const prevAnswers = (await selectAllRows(
+      db,
+      "submission_answers",
+      "id,question_id,answer,is_correct,earned,needs_review",
+      { apply: (query) => query.eq("submission_id", sub.id) },
+    )) as Row[];
+    const prevByQuestion = new Map(prevAnswers.map((a) => [Number(a.question_id), a]));
     const answers: Record<number, string> = {};
-    for (const a of prevAnswers ?? []) answers[Number(a.question_id)] = String(a.answer ?? "");
+    for (const a of prevAnswers) answers[Number(a.question_id)] = String(a.answer ?? "");
 
     // 섹션 제출은 그 DAY 범위만 재채점한다. 다른 DAY 답안을 만들지 않는다.
     const sectionId = (sub as { section_id?: number | null }).section_id;
@@ -93,8 +124,28 @@ export async function regradeExam(
       }
       score += detail.earned;
       needsReview = needsReview || detail.needs_review;
+    }
+    const validIds = new Set(targetQuestions.map((q) => q.id));
+    plans.push({
+      submission: sub,
+      details: graded.details,
+      gradedMaxScore: graded.maxScore,
+      prevByQuestion,
+      staleAnswerIds: prevAnswers
+        .filter((a) => !validIds.has(Number(a.question_id)))
+        .map((a) => Number(a.id)),
+      score: Math.round(score * 100) / 100,
+      needsReview,
+    });
+  }
+
+  // 2단계: 적용. 오류는 전부 던진다.
+  for (const plan of plans) {
+    const sub = plan.submission;
+    for (const detail of plan.details) {
+      const prev = plan.prevByQuestion.get(detail.question_id);
       if (prev) {
-        await db
+        const { error } = await db
           .from("submission_answers")
           .update({
             is_correct: detail.is_correct,
@@ -102,8 +153,9 @@ export async function regradeExam(
             needs_review: detail.needs_review,
           })
           .eq("id", prev.id);
+        mustOk(error, "답안 재채점 저장");
       } else {
-        await db.from("submission_answers").insert({
+        const { error } = await db.from("submission_answers").insert({
           submission_id: sub.id,
           question_id: detail.question_id,
           answer: detail.answer,
@@ -111,25 +163,36 @@ export async function regradeExam(
           earned: detail.earned,
           needs_review: detail.needs_review,
         });
+        mustOk(error, "답안 재채점 저장");
       }
     }
     // 문항이 삭제된 경우 남은 답안 행 정리
-    const validIds = new Set(targetQuestions.map((q) => q.id));
-    const stale = (prevAnswers ?? []).filter((a) => !validIds.has(Number(a.question_id)));
-    if (stale.length > 0) {
-      await db.from("submission_answers").delete().in("id", stale.map((a) => a.id));
+    if (plan.staleAnswerIds.length > 0) {
+      const { error } = await db
+        .from("submission_answers")
+        .delete()
+        .in("id", plan.staleAnswerIds);
+      mustOk(error, "삭제된 문항 답안 정리");
     }
 
-    score = Math.round(score * 100) / 100;
-    await db
+    const { error: subError } = await db
       .from("submissions")
-      .update({ score, max_score: graded.maxScore, needs_review: needsReview })
+      .update({ score: plan.score, max_score: plan.gradedMaxScore, needs_review: plan.needsReview })
       .eq("id", sub.id);
+    mustOk(subError, "제출 점수 갱신");
     const assessmentId = Number(sub.assessment_id) || null;
     if (assessmentId) {
-      await db.from("assessments").update({ score, max_score: graded.maxScore }).eq("id", assessmentId);
-      await db.from("wrong_answers").delete().eq("assessment_id", assessmentId);
-      const wrongRows = graded.details
+      const { error: assessmentError } = await db
+        .from("assessments")
+        .update({ score: plan.score, max_score: plan.gradedMaxScore })
+        .eq("id", assessmentId);
+      mustOk(assessmentError, "기록 점수 갱신");
+      const { error: wrongDeleteError } = await db
+        .from("wrong_answers")
+        .delete()
+        .eq("assessment_id", assessmentId);
+      mustOk(wrongDeleteError, "오답 기록 갱신");
+      const wrongRows = plan.details
         .filter((d) => !d.is_correct)
         .map((d) => ({
           student_id: Number(sub.student_id),
@@ -139,39 +202,57 @@ export async function regradeExam(
           count: 1,
           note: `${d.label}번 오답${d.needs_review ? " (서답 확인 대기)" : ""}`,
         }));
-      if (wrongRows.length > 0) await db.from("wrong_answers").insert(wrongRows);
+      if (wrongRows.length > 0) {
+        const { error: wrongInsertError } = await db.from("wrong_answers").insert(wrongRows);
+        mustOk(wrongInsertError, "오답 기록 저장");
+      }
     }
-    await db.from("wrong_analyses").delete().eq("submission_id", sub.id);
+    const { error: analysisError } = await db
+      .from("wrong_analyses")
+      .delete()
+      .eq("submission_id", sub.id);
+    mustOk(analysisError, "오답 분석 정리");
   }
 
-  return { submissionCount: (submissions ?? []).length, maxScore };
+  return { submissionCount: submissions.length, maxScore };
 }
 
 /** 회차와 연결된 제출·기록을 모두 지운다 (영구 삭제용). */
 export async function deleteExamCascade(db: SupabaseClient, examId: number): Promise<void> {
-  const { data: submissions } = await db
-    .from("submissions")
-    .select("id,assessment_id")
-    .eq("exam_id", examId);
-  const submissionIds = (submissions ?? []).map((s) => Number(s.id));
-  const assessmentIds = (submissions ?? [])
+  const submissions = await selectAllRows(db, "submissions", "id,assessment_id", {
+    apply: (query) => query.eq("exam_id", examId),
+  });
+  const submissionIds = submissions.map((s) => Number(s.id));
+  const assessmentIds = submissions
     .map((s) => Number(s.assessment_id))
     .filter((id) => id > 0);
   if (submissionIds.length > 0) {
-    await db.from("submission_answers").delete().in("submission_id", submissionIds);
-    await db.from("wrong_analyses").delete().in("submission_id", submissionIds);
+    mustOk(
+      (await db.from("submission_answers").delete().in("submission_id", submissionIds)).error,
+      "답안 삭제",
+    );
+    mustOk(
+      (await db.from("wrong_analyses").delete().in("submission_id", submissionIds)).error,
+      "오답 분석 삭제",
+    );
   }
   if (assessmentIds.length > 0) {
-    await db.from("wrong_answers").delete().in("assessment_id", assessmentIds);
+    mustOk(
+      (await db.from("wrong_answers").delete().in("assessment_id", assessmentIds)).error,
+      "오답 기록 삭제",
+    );
   }
-  await db.from("submissions").delete().eq("exam_id", examId);
+  mustOk((await db.from("submissions").delete().eq("exam_id", examId)).error, "제출 삭제");
   if (assessmentIds.length > 0) {
-    await db.from("assessments").delete().in("id", assessmentIds);
+    mustOk(
+      (await db.from("assessments").delete().in("id", assessmentIds)).error,
+      "기록 삭제",
+    );
   }
+  // synced_files/exam_sections는 스키마 버전에 따라 없을 수 있어 오류를 무시한다.
   await db.from("synced_files").delete().eq("exam_id", examId);
-  // exam_sections는 FK cascade로 지워지지만, 테이블이 없을 수도 있어 오류를 무시한다.
   await db.from("exam_sections").delete().eq("exam_id", examId);
-  await db.from("exam_questions").delete().eq("exam_id", examId);
+  mustOk((await db.from("exam_questions").delete().eq("exam_id", examId)).error, "문항 삭제");
   const { error } = await db.from("exams").delete().eq("id", examId);
   if (error) throw new Error(`회차 삭제 실패: ${error.message}`);
 }

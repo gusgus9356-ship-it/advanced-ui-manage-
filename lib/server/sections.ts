@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { fetchAllPages } from "./paginate";
 
 /**
  * 회차 안 DAY 섹션.
@@ -280,20 +281,26 @@ export async function selectSections(
   db: SupabaseClient,
   examIds?: number[],
 ): Promise<{ sections: ExamSectionRow[]; available: boolean }> {
-  let query = db
-    .from("exam_sections")
-    .select("id,exam_id,name,start_number,end_number,is_open,deadline_at,sort_order")
-    .order("sort_order", { ascending: true })
-    .order("start_number", { ascending: true });
-  if (examIds && examIds.length > 0) query = query.in("exam_id", examIds);
-  const { data, error } = await query;
-  if (error) {
-    if (isMissingSectionsTable(error.message)) return { sections: [], available: false };
-    throw new Error(`섹션 조회 실패: ${error.message}`);
+  let data: Record<string, unknown>[];
+  try {
+    data = await fetchAllPages("exam_sections", (from, to) => {
+      let query = db
+        .from("exam_sections")
+        .select("id,exam_id,name,start_number,end_number,is_open,deadline_at,sort_order")
+        .order("sort_order", { ascending: true })
+        .order("start_number", { ascending: true })
+        .order("id", { ascending: true });
+      if (examIds && examIds.length > 0) query = query.in("exam_id", examIds);
+      return query.range(from, to);
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (isMissingSectionsTable(message)) return { sections: [], available: false };
+    throw new Error(`섹션 조회 실패: ${message}`);
   }
   return {
     available: true,
-    sections: (data ?? []).map((row) => ({
+    sections: data.map((row) => ({
       id: Number(row.id),
       examId: Number(row.exam_id),
       name: String(row.name),

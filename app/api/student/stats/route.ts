@@ -3,6 +3,7 @@ import { students as sampleStudents } from "@/lib/data";
 import { studentSessionId } from "@/lib/server/auth";
 import { isTrainingRecord } from "@/lib/server/analytics";
 import { jsonError } from "@/lib/server/http";
+import { selectAllRows } from "@/lib/server/paginate";
 import { getServiceClient, isLiveConfigured } from "@/lib/server/supabase";
 import type { StudentStats } from "@/lib/types";
 
@@ -39,19 +40,24 @@ export async function GET() {
   if (!studentId) return jsonError("학생 로그인이 필요합니다.", 401);
 
   const db = getServiceClient();
-  const [{ data: assessments, error: aError }, { data: wrongs, error: wError }] = await Promise.all([
-    db
-      .from("assessments")
-      .select("id,title,kind,score,max_score,taken_at")
-      .eq("student_id", studentId)
-      .order("taken_at", { ascending: true }),
-    db.from("wrong_answers").select("assessment_id,qtype,topic,count").eq("student_id", studentId),
-  ]);
-  if (aError) return jsonError(`기록 조회 실패: ${aError.message}`, 500);
-  if (wError) return jsonError(`오답 조회 실패: ${wError.message}`, 500);
+  let assessments: Record<string, unknown>[];
+  let wrongs: Record<string, unknown>[];
+  try {
+    [assessments, wrongs] = await Promise.all([
+      selectAllRows(db, "assessments", "id,title,kind,score,max_score,taken_at", {
+        order: [{ column: "taken_at", ascending: true }],
+        apply: (query) => query.eq("student_id", studentId),
+      }),
+      selectAllRows(db, "wrong_answers", "assessment_id,qtype,topic,count", {
+        apply: (query) => query.eq("student_id", studentId),
+      }),
+    ]);
+  } catch (err) {
+    return jsonError(err instanceof Error ? err.message : "기록 조회 실패", 500);
+  }
 
-  const assessmentById = new Map((assessments ?? []).map((a) => [Number(a.id), a]));
-  const allRounds = (assessments ?? []).map((a) => {
+  const assessmentById = new Map(assessments.map((a) => [Number(a.id), a]));
+  const allRounds = assessments.map((a) => {
     const score = Number(a.score);
     const maxScore = Number(a.max_score);
     return {
@@ -66,7 +72,7 @@ export async function GET() {
   const rounds = allRounds.filter((r) => !r.isTraining).map(({ isTraining: _isTraining, ...r }) => r);
   const trainingRounds = allRounds.filter((r) => r.isTraining).map(({ isTraining: _isTraining, ...r }) => r);
   const byType = new Map<string, number>();
-  for (const w of wrongs ?? []) {
+  for (const w of wrongs) {
     const assessment = w.assessment_id ? assessmentById.get(Number(w.assessment_id)) : undefined;
     if (
       assessment

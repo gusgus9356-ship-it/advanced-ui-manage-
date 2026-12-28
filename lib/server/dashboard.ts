@@ -16,6 +16,7 @@ import {
   sequentialAccess,
   type ExamSectionRow,
 } from "./sections";
+import { selectAllRows } from "./paginate";
 import { getServiceClient, isLiveConfigured } from "./supabase";
 
 /**
@@ -104,13 +105,11 @@ interface Row {
   [key: string]: unknown;
 }
 
+/** 전체 조회는 1000행 제한에 잘리지 않게 range 페이지네이션으로 읽는다. */
 async function selectAll(table: string, columns: string, order?: { column: string; ascending: boolean }): Promise<Row[]> {
-  const db = getServiceClient();
-  let query = db.from(table).select(columns);
-  if (order) query = query.order(order.column, { ascending: order.ascending });
-  const { data, error } = await query;
-  if (error) throw new Error(`${table} 조회 실패: ${error.message}`);
-  return (data ?? []) as unknown as Row[];
+  return selectAllRows(getServiceClient(), table, columns, {
+    order: order ? [order] : undefined,
+  }) as Promise<Row[]>;
 }
 
 async function selectStudents(): Promise<Row[]> {
@@ -126,12 +125,14 @@ async function selectStudents(): Promise<Row[]> {
 export async function selectExams(columns = "id,title,school,is_open,created_at"): Promise<Row[]> {
   const db = getServiceClient();
   // deleted_at(schema_v8)이 있으면 휴지통 회차를 제외한다.
-  const withTrash = await db
-    .from("exams")
-    .select(`${columns},deadline_at,deleted_at`)
-    .is("deleted_at", null)
-    .order("created_at", { ascending: false });
-  if (!withTrash.error) return (withTrash.data ?? []) as unknown as Row[];
+  try {
+    return (await selectAllRows(db, "exams", `${columns},deadline_at,deleted_at`, {
+      order: [{ column: "created_at", ascending: false }],
+      apply: (query) => query.is("deleted_at", null),
+    })) as Row[];
+  } catch {
+    // deleted_at/deadline_at 컬럼이 없는 구 스키마면 아래 폴백으로 조회한다.
+  }
   try {
     return await selectAll("exams", `${columns},deadline_at`, { column: "created_at", ascending: false });
   } catch (err) {
@@ -145,13 +146,15 @@ export async function selectExams(columns = "id,title,school,is_open,created_at"
 /** 휴지통 회차 목록. deleted_at 컬럼이 없으면 빈 목록. */
 async function selectTrashExams(): Promise<Row[]> {
   try {
-    const { data, error } = await getServiceClient()
-      .from("exams")
-      .select("id,title,school,is_open,created_at,deadline_at,deleted_at")
-      .not("deleted_at", "is", null)
-      .order("deleted_at", { ascending: false });
-    if (error) return [];
-    return (data ?? []) as unknown as Row[];
+    return (await selectAllRows(
+      getServiceClient(),
+      "exams",
+      "id,title,school,is_open,created_at,deadline_at,deleted_at",
+      {
+        order: [{ column: "deleted_at", ascending: false }],
+        apply: (query) => query.not("deleted_at", "is", null),
+      },
+    )) as Row[];
   } catch {
     return [];
   }
@@ -585,30 +588,11 @@ export async function latestAnalysisReport(
     .from("student_weakness_analyses")
     .select("content,parent_summary,source,scope_key,created_at,published")
     .eq("student_id", studentId);
+  // 학부모에게는 선생님이 공개(published)한 행만 보여준다.
+  // 공개 뒤에 새로 만든 미공개 분석이 공개본을 자동으로 대체하지 않는다.
   if (publishedOnly) query = query.eq("published", true);
-  const { data: publishedRow } = await query.order("created_at", { ascending: false }).limit(1).maybeSingle();
-  let row = publishedRow;
-  if (publishedOnly && publishedRow) {
-    // 공개 중인 옛 분석보다 최신 전체 분석이 있으면 새 본문을 우선한다.
-    // (재생성 시 공개 상태가 새 분석으로 옮겨가기 전 생성된 분석도 반영)
-    const { data: latest } = await db
-      .from("student_weakness_analyses")
-      .select("content,parent_summary,source,scope_key,created_at,published")
-      .eq("student_id", studentId)
-      .eq("scope_key", "all")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    const latestReport = (latest?.content as { report?: unknown } | null)?.report;
-    if (
-      latest &&
-      String(latest.created_at) > String(publishedRow.created_at) &&
-      typeof latestReport === "string" &&
-      latestReport.trim()
-    ) {
-      row = latest;
-    }
-  }
+  const { data: row, error } = await query.order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (error) throw new Error(`분석 조회 실패: ${error.message}`);
   if (!row) return null;
   const content = (row.content ?? {}) as { report?: unknown };
   const report = typeof content.report === "string" ? content.report.trim() : "";
@@ -668,32 +652,43 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
   if (data.mode === "live") {
     // 대시보드 제출 목록(최근 30건)에서 자르면 자녀 기록이 밀릴 수 있어 직접 조회한다.
     const db = getServiceClient();
-    let rowsQuery = await db
-      .from("submissions")
-      .select("id,exam_id,score,max_score,needs_review,submitted_at,section_id")
-      .eq("student_id", studentId)
-      .order("submitted_at", { ascending: false });
-    if (rowsQuery.error && rowsQuery.error.message.includes("section_id")) {
-      rowsQuery = (await db
-        .from("submissions")
-        .select("id,exam_id,score,max_score,needs_review,submitted_at")
-        .eq("student_id", studentId)
-        .order("submitted_at", { ascending: false })) as typeof rowsQuery;
+    let rows: Row[];
+    try {
+      rows = (await selectAllRows(
+        db,
+        "submissions",
+        "id,exam_id,score,max_score,needs_review,submitted_at,section_id",
+        {
+          order: [{ column: "submitted_at", ascending: false }],
+          apply: (query) => query.eq("student_id", studentId),
+        },
+      )) as Row[];
+    } catch (err) {
+      if (!(err instanceof Error) || !err.message.includes("section_id")) throw err;
+      rows = (await selectAllRows(
+        db,
+        "submissions",
+        "id,exam_id,score,max_score,needs_review,submitted_at",
+        {
+          order: [{ column: "submitted_at", ascending: false }],
+          apply: (query) => query.eq("student_id", studentId),
+        },
+      )) as Row[];
     }
-    const { data: rows, error } = rowsQuery;
-    if (error) throw new Error(`제출 기록 조회 실패: ${error.message}`);
     const { sections: parentSections } = await selectSections(db).catch(() => ({
       sections: [] as ExamSectionRow[],
       available: false,
     }));
     const parentSectionName = new Map(parentSections.map((section) => [section.id, section.name]));
-    const examIds = Array.from(new Set((rows ?? []).map((r) => Number(r.exam_id))));
+    const examIds = Array.from(new Set(rows.map((r) => Number(r.exam_id))));
     const titles = new Map<number, string>();
     if (examIds.length > 0) {
-      const { data: examRows } = await db.from("exams").select("id,title").in("id", examIds);
-      for (const e of examRows ?? []) titles.set(Number(e.id), String(e.title));
+      const examRows = await selectAllRows(db, "exams", "id,title", {
+        apply: (query) => query.in("id", examIds),
+      });
+      for (const e of examRows) titles.set(Number(e.id), String(e.title));
     }
-    submissions = (rows ?? []).map((r) => ({
+    submissions = rows.map((r) => ({
       id: Number(r.id),
       examTitle: titles.get(Number(r.exam_id)) ?? "회차",
       sectionName: (r as { section_id?: number | null }).section_id
@@ -706,21 +701,19 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
     }));
     // 오답노트: 유형별로 틀린 문항 번호만 묶는다 (정답 미포함).
     if (submissions.length > 0) {
-      const { data: wrongAnswers } = await db
-        .from("submission_answers")
-        .select("submission_id,question_id")
-        .in("submission_id", submissions.map((sub) => sub.id))
-        .eq("is_correct", false);
-      const questionIds = [...new Set((wrongAnswers ?? []).map((a) => Number(a.question_id)))];
+      const wrongAnswers = await selectAllRows(db, "submission_answers", "submission_id,question_id", {
+        apply: (query) =>
+          query.in("submission_id", submissions.map((sub) => sub.id)).eq("is_correct", false),
+      });
+      const questionIds = [...new Set(wrongAnswers.map((a) => Number(a.question_id)))];
       if (questionIds.length > 0) {
-        const { data: wrongQuestions } = await db
-          .from("exam_questions")
-          .select("id,label,number,qtype")
-          .in("id", questionIds);
-        const questionById = new Map((wrongQuestions ?? []).map((q) => [Number(q.id), q]));
+        const wrongQuestions = await selectAllRows(db, "exam_questions", "id,label,number,qtype", {
+          apply: (query) => query.in("id", questionIds),
+        });
+        const questionById = new Map(wrongQuestions.map((q) => [Number(q.id), q]));
         const submissionById = new Map(submissions.map((sub) => [sub.id, sub]));
         const grouped = new Map<string, string[]>();
-        for (const answer of wrongAnswers ?? []) {
+        for (const answer of wrongAnswers) {
           const question = questionById.get(Number(answer.question_id));
           const submission = submissionById.get(Number(answer.submission_id));
           if (!question || !submission) continue;
@@ -736,7 +729,7 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
     // 자녀 학교 대상 열린 회차 + 마감일 (제출 여부 포함)
     const submittedAtByExam = new Map<number, string>();
     const submittedAtBySection = new Map<number, string>();
-    for (const r of rows ?? []) {
+    for (const r of rows) {
       const examId = Number(r.exam_id);
       if (!submittedAtByExam.has(examId)) submittedAtByExam.set(examId, String(r.submitted_at));
       const sectionId = (r as { section_id?: number | null }).section_id;
@@ -761,7 +754,14 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
       (step) => parentAccess.get(step.section.id)?.isCurrent && step.examIsOpen && step.section.isOpen,
     );
     const homeworkCandidates = examRows
-      .filter((e) => Boolean(e.is_open) && schoolMatches(String(e.school || ""), student.school))
+      .filter(
+        (e) =>
+          Boolean(e.is_open) &&
+          schoolMatches(String(e.school || ""), student.school) &&
+          (engramUnit(String(e.title)) !== null ||
+            !e.deadline_at ||
+            new Date(String(e.deadline_at)).getTime() >= Date.now()),
+      )
       .flatMap<ParentOpenExam & { isCurrentSequential?: boolean }>((e) => {
         const examSections = sectionsByParentExam.get(Number(e.id)) ?? [];
         if (engramUnit(String(e.title)) !== null) {

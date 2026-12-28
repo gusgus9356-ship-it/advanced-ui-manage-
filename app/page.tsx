@@ -103,35 +103,6 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
   );
 }
 
-function KpiMiniChart({ values, kind }: { values: number[]; kind: "bars" | "line" }) {
-  const clean = values.filter((v) => Number.isFinite(v));
-  if (clean.length === 0) return null;
-  if (kind === "bars") {
-    const max = Math.max(...clean, 1);
-    const shown = clean.slice(0, 6);
-    const bw = 64 / shown.length;
-    return (
-      <svg className="kpi-chart" viewBox="0 0 64 36" aria-hidden="true">
-        {shown.map((v, i) => {
-          const h = Math.max(3, (v / max) * 30);
-          return <rect key={i} x={i * bw + 2} y={34 - h} width={Math.max(4, bw - 5)} height={h} rx="2.5" fill={v === max ? "#333d4d" : "#d7dde5"} />;
-        })}
-      </svg>
-    );
-  }
-  if (clean.length < 2) return null;
-  const min = Math.min(...clean);
-  const max = Math.max(...clean);
-  const points = clean.map((v, i) => `${2 + (i / (clean.length - 1)) * 60},${30 - ((v - min) / Math.max(1, max - min)) * 24}`).join(" ");
-  const rising = clean[clean.length - 1] >= clean[0];
-  const color = rising ? "#10b981" : "#e11d48";
-  return (
-    <svg className="kpi-chart" viewBox="0 0 64 36" aria-hidden="true">
-      <polyline points={points} fill="none" stroke={color} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
 const schoolDot: Record<string, string> = {
   대명여고: "#3b82f6",
   금정여고: "#10b981",
@@ -362,7 +333,7 @@ function ScoreTrendPanel({
     <div className="score-trend">
       <div className="score-trend-head">
         <div>
-          <h3>회차 평가 점수</h3>
+          <h2>회차 평가 점수</h2>
           <p className="meta">
             {points.length === 0
               ? "아직 기록이 없어요."
@@ -391,7 +362,7 @@ function ScoreTrendPanel({
             {[0, 25, 50, 75, 100].map((v) => (
               <g key={v}>
                 <line x1={padL} x2={w - padR} y1={y(v)} y2={y(v)} stroke="#e8ebef" strokeDasharray={v === 0 ? "" : "3 5"} />
-                <text x={padL - 8} y={y(v) + 4} fontSize="11" fill="#8b95a1" textAnchor="end">{v}</text>
+                <text x={padL - 8} y={y(v) + 4} fontSize="11" fill="#6b7684" textAnchor="end">{v}</text>
               </g>
             ))}
             {hasClassAverage && <polyline points={averagePoints} fill="none" stroke="#b0b8c1" strokeWidth="2" strokeDasharray="5 5" strokeLinecap="round" strokeLinejoin="round" />}
@@ -403,7 +374,7 @@ function ScoreTrendPanel({
                 <text x={x(i)} y={Math.max(14, y(point.rate) - 12)} fontSize="13" fontWeight="700" fill="#0f4c5c" textAnchor="middle">
                   {Math.round(point.rate)}
                 </text>
-                <text x={x(i)} y={h - 10} fontSize="11" fill="#8b95a1" textAnchor="middle">
+                <text x={x(i)} y={h - 10} fontSize="11" fill="#6b7684" textAnchor="middle">
                   {formatChartDate(point.takenAt) || `${i + 1}회`}
                 </text>
               </g>
@@ -485,6 +456,8 @@ export default function Home() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState("");
+  const [sessionRetrying, setSessionRetrying] = useState(false);
+  const [dashboardRetrying, setDashboardRetrying] = useState(false);
 
   const live = session?.mode === "live";
   const teacherReady = Boolean(session && (!live || session.teacherAuthed));
@@ -665,8 +638,7 @@ export default function Home() {
     { label: "60% 미만", color: "#e11d48", count: recordedStudents.filter((s) => (s.accuracy ?? 0) < 60).length },
   ];
   const noRecordCount = students.length - recordedStudents.length;
-  // KPI 미니 차트용 실제 데이터 (학교별 학생 수 / 회차별 평균 정답률 / 학생별 오답·예상점수)
-  const schoolCounts = schoolNames.map((name) => students.filter((st) => (st.school || "학교 미입력") === name).length);
+  // KPI 보조 문구용 실제 데이터 (회차별 평균 정답률)
   const maxRounds = Math.max(0, ...filtered.map((st) => st.rounds.length));
   const roundAverages = Array.from({ length: maxRounds }, (_, i) => {
     const vals = filtered.map((st) => st.rounds[i]).filter((v) => typeof v === "number");
@@ -684,7 +656,31 @@ export default function Home() {
           <div className="login-hero">
             <div className="logo-mark"><Icon name="cap" size={26} /></div>
             <h1>ENGRAM</h1>
-            <p>{loadError || "불러오는 중이에요…"}</p>
+            {loadError ? (
+              <>
+                <p role="alert">{loadError}</p>
+                <button
+                  className="full-btn"
+                  type="button"
+                  disabled={sessionRetrying}
+                  onClick={async () => {
+                    setSessionRetrying(true);
+                    try {
+                      await loadSession();
+                      setLoadError("");
+                    } catch (err) {
+                      setLoadError(err instanceof Error ? err.message : "세션을 불러오지 못했습니다.");
+                    } finally {
+                      setSessionRetrying(false);
+                    }
+                  }}
+                >
+                  {sessionRetrying ? "다시 불러오는 중…" : "다시 시도"}
+                </button>
+              </>
+            ) : (
+              <p role="status" aria-live="polite">불러오는 중이에요…</p>
+            )}
           </div>
         </div>
       </div>
@@ -772,7 +768,7 @@ export default function Home() {
             {new Date().toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" })}
           </span>
           <button className="icon-btn" aria-label="새로고침" onClick={() => refresh().catch((e) => setNotice(String(e.message ?? e)))}><Icon name="refresh" size={17} /></button>
-          <button className={`icon-btn ${pendingCount > 0 ? "has-dot" : ""}`} aria-label="채점 확인 대기 보기" onClick={() => setView("exams")}><Icon name="bell" size={18} /></button>
+          <button className="icon-btn" aria-label="채점 확인 대기 보기" onClick={() => setView("exams")}><Icon name="bell" size={18} /></button>
           <button className="new-exam-btn" onClick={() => setView("exams")}>새 회차</button>
         </div>
       </header>
@@ -780,28 +776,58 @@ export default function Home() {
       <main className="main">
         {!live && (
           <div className="sample-banner">
-            샘플 모드예요. 아래 수치는 화면 확인용 예시이며, Vercel 환경변수
-            ({session.missingEnv.join(", ") || "등록 필요"})를 등록하면 실제 Supabase 데이터로 바뀝니다.
+            샘플 모드예요. 아래 수치는 화면 확인용 예시이며, 실제 데이터 연결이 완료되면 실제 학생 데이터로 바뀝니다.
           </div>
         )}
-        {notice && <div className="notice">{notice}</div>}
-        {loadError && <div className="notice error">{loadError}</div>}
+        {notice && <div className="notice" role="status" aria-live="polite">{notice}</div>}
+        {loadError && data && <div className="notice error" role="alert">{loadError}</div>}
         {!data ? (
-          <p className="empty-note">데이터를 불러오는 중이에요…</p>
+          loadError ? (
+            <section className="card state-card" role="alert">
+              <h1 className="page-title">데이터를 불러오지 못했어요</h1>
+              <p className="meta">{loadError}</p>
+              <button
+                className="primary-btn"
+                type="button"
+                disabled={dashboardRetrying}
+                onClick={async () => {
+                  setDashboardRetrying(true);
+                  try {
+                    await refresh();
+                  } catch (err) {
+                    setLoadError(err instanceof Error ? err.message : "데이터를 불러오지 못했습니다.");
+                  } finally {
+                    setDashboardRetrying(false);
+                  }
+                }}
+              >
+                {dashboardRetrying ? "다시 불러오는 중…" : "다시 시도"}
+              </button>
+            </section>
+          ) : (
+            <p className="empty-note" role="status" aria-live="polite">데이터를 불러오는 중이에요…</p>
+          )
         ) : (
           <>
             {view === "dashboard" && (
+              <>
+              <div className="page-head">
+                <div>
+                  <h1 className="page-title">대시보드</h1>
+                  <p className="page-subtitle">오늘 확인할 제출과 학생 현황이에요.</p>
+                </div>
+              </div>
               <div className="dash-layout">
                 <div className="dash-main">
                   <div className="dash-top-row">
                     <section className="card todo-card">
                       <div className="card-head">
-                        <h3>오늘 할 일</h3>
+                        <h2>오늘 할 일</h2>
                         <span className="live-pill">1분마다 자동 갱신</span>
                       </div>
                       <button className="todo-row" onClick={() => setView("exams")}>
                         <span className={`todo-check ${pendingCount === 0 ? "done" : ""}`} aria-hidden="true" />
-                        <span className="todo-label">서술형 채점 확인</span>
+                        <span className="todo-label">서술형 채점 확인<small className="todo-desc">{pendingCount > 0 ? "서답형 확인이 필요해요" : "처리할 항목이 없어요"}</small></span>
                         <b>{pendingCount}건</b>
                       </button>
                       <button
@@ -812,29 +838,19 @@ export default function Home() {
                         }}
                       >
                         <span className={`todo-check ${careStudents.length === 0 ? "done" : ""}`} aria-hidden="true" />
-                        <span className="todo-label">약점 클리닉 배정</span>
+                        <span className="todo-label">약점 클리닉 배정<small className="todo-desc">{careStudents.length > 0 ? `${careStudents[0].name} 학생부터 확인` : "집중 관리 대상이 없어요"}</small></span>
                         <b>{careStudents.length}명</b>
                       </button>
                       <button className="todo-row" onClick={() => setView("exams")}>
                         <span className={`todo-check ${missingTotal === 0 ? "done" : ""}`} aria-hidden="true" />
-                        <span className="todo-label">미제출 확인</span>
+                        <span className="todo-label">미제출 확인<small className="todo-desc">{missingTotal > 0 ? "아직 제출하지 않은 회차가 있어요" : "미제출이 없어요"}</small></span>
                         <b>{missingTotal}건</b>
                       </button>
                     </section>
-                    <button className="card stat-card" onClick={() => setView("exams")}>
-                      <small>채점 대기</small>
-                      <b>{pendingCount}건</b>
-                      <span>{pendingCount > 0 ? "서답형 확인이 필요해요" : "처리할 항목이 없어요"}</span>
-                    </button>
-                    <button className="card stat-card" onClick={() => setView("overview")}>
-                      <small>집중 케어{careStudents.length > 0 && <span className="care-dot" aria-hidden="true" />}</small>
-                      <b>{careStudents.length}명</b>
-                      <span>{careStudents.length > 0 ? `${careStudents[0].name} 학생부터 확인` : "집중 관리 대상이 없어요"}</span>
-                    </button>
                   </div>
 
                   <section className="card chart-card dash-section">
-                    <h3>제출 현황</h3>
+                    <h2>제출 현황</h2>
                     {engramSummary && (
                       <div className="engram-summary">
                         <div className="engram-summary-head">
@@ -948,7 +964,7 @@ export default function Home() {
                   </section>
 
                   <div className="dash-section-head">
-                    <h3>학생 현황</h3>
+                    <h2>학생 현황</h2>
                     <span className="school-legend">
                       {Object.entries(schoolDot).map(([name, color]) => (
                         <span key={name}><span className="dot" style={{ background: color }} />{name}</span>
@@ -968,7 +984,7 @@ export default function Home() {
 
                 <aside className="card recent-card" id="recent-submissions">
                   <div className="card-head">
-                    <h3>최근 제출 목록</h3>
+                    <h2>최근 제출 목록</h2>
                     <span className="recent-count">최근 7일 {recentCount}건</span>
                   </div>
                   {recentSubmissions.length === 0 ? (
@@ -998,6 +1014,7 @@ export default function Home() {
                   <button className="recent-all" onClick={() => setView("exams")}>전체 보기</button>
                 </aside>
               </div>
+              </>
             )}
 
 
@@ -1007,6 +1024,7 @@ export default function Home() {
                   <div>
                     <h1 className="page-title">학습 현황</h1>
                     <p className="page-subtitle">영어 내신 시험 관리 현황</p>
+                    <p className="page-subtitle">사용 교재 ENGRAM · 예비 고2 · 1등급 목표 · 네 유형 × 60문항 = 240문항 (UNIT 01 함축 · UNIT 02 순서 · UNIT 03 삽입 · UNIT 04 빈칸)</p>
                   </div>
                   <div className="head-actions">
                     <div className="pills">
@@ -1024,42 +1042,26 @@ export default function Home() {
                 </div>
 
 
-                <section className="card textbook-card" aria-label="사용 교재 ENGRAM">
-                  <div className="textbook-book" aria-hidden="true">
-                    <div className="textbook-spine" />
-                    <img src="data:image/jpeg;base64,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" alt="ENGRAM THE TRACE 표지" />
-                    <div className="textbook-pages" />
-                  </div>
-                  <div className="textbook-info">
-                    <small>사용 교재</small>
-                    <h3>ENGRAM</h3>
-                    <p>예비 고2 · 1등급 목표 · 네 유형 × 60문항 = 240문항</p>
-                    <div className="textbook-units">
-                      <span>UNIT 01 함축</span><span>UNIT 02 순서</span><span>UNIT 03 삽입</span><span>UNIT 04 빈칸</span>
-                    </div>
-                  </div>
-                </section>
-
                 <section className="kpi-row">
                   <div className="card kpi">
-                    <div className="kpi-top"><small>전체 학생</small><KpiMiniChart kind="bars" values={schoolCounts} /></div>
+                    <small>전체 학생</small>
                     <b>{filtered.length}명</b>
-                    <div className="sub"><span className="up">{school === "전체" ? "3개 학교" : school}</span> 현재 관리 중</div>
+                    <div className="sub">{school === "전체" ? schoolNames.map((name) => `${name} ${students.filter((st) => (st.school || "학교 미입력") === name).length}명`).join(" · ") || "현재 관리 중" : `${school} 현재 관리 중`}</div>
                   </div>
                   <div className="card kpi">
-                    <div className="kpi-top"><small>내신 평균 정답률</small><KpiMiniChart kind="line" values={roundAverages} /></div>
+                    <small>내신 평균 정답률</small>
                     <b>{avgAccuracy === null ? "—" : `${avgAccuracy}%`}</b>
-                    <div className="sub">{avgAccuracy === null ? "아직 기록 없음" : <>기록 있는 학생 <span className="up">{withAccuracy.length}명</span> 평균</>}</div>
+                    <div className="sub">{avgAccuracy === null ? "아직 기록 없음" : <>기록 있는 학생 {withAccuracy.length}명 평균{roundAverages.length ? ` · 최근 회차 평균 ${roundAverages[roundAverages.length - 1]}%` : ""}</>}</div>
                   </div>
                   <div className="card kpi">
-                    <div className="kpi-top"><small>누적 오답</small><KpiMiniChart kind="bars" values={filtered.map((st) => st.wrongTotal)} /></div>
+                    <small>누적 오답</small>
                     <b>{wrongTotal}개</b>
-                    <div className="sub">{filtered.length ? <>학생당 평균 <span className="down">{Math.round(wrongTotal / filtered.length)}개</span></> : "전체 누적"}</div>
+                    <div className="sub">{filtered.length ? `학생당 평균 ${Math.round(wrongTotal / filtered.length)}개 · 가장 많은 학생 ${Math.max(...filtered.map((st) => st.wrongTotal))}개` : "전체 누적"}</div>
                   </div>
                   <div className="card kpi">
-                    <div className="kpi-top"><small>예상 내신</small><KpiMiniChart kind="bars" values={withPredicted.map((st) => st.predicted ?? 0)} /></div>
+                    <small>예상 내신</small>
                     <b>{avgPredicted === null ? "—" : `${avgPredicted}점`}</b>
-                    <div className="sub">{avgPredicted === null ? "아직 기록 없음" : <>평균 예상 <span className="up">환산점수</span></>}</div>
+                    <div className="sub">{avgPredicted === null ? "아직 기록 없음" : `평균 예상 환산점수 · 학생별 ${Math.min(...withPredicted.map((st) => st.predicted ?? 0))}~${Math.max(...withPredicted.map((st) => st.predicted ?? 0))}점`}</div>
                   </div>
                 </section>
 
@@ -1100,7 +1102,7 @@ export default function Home() {
                     if (group.length === 0) return null;
                     return (
                       <section className="school-group" key={sc}>
-                        <h3><span className="dot" style={{ background: schoolDot[sc] ?? "#9a9ab0" }} />{sc} <span>{group.length}명</span></h3>
+                        <h2><span className="dot" style={{ background: schoolDot[sc] ?? "#9a9ab0" }} />{sc} <span>{group.length}명</span></h2>
                         <div className="pred-grid">
                           {group.map((s) => (
                             <article className="card pred-card" key={s.id}>
@@ -1167,7 +1169,7 @@ export default function Home() {
                 ) : (
                   <>
                     <section className="card chart-card dash-recent">
-                      <h3>학교별 평균</h3>
+                      <h2>학교별 평균</h2>
                       {schoolStats.map((g) => (
                         <div className="stat-school" key={g.name}>
                           <div className="stat-school-head">
@@ -1191,7 +1193,7 @@ export default function Home() {
 
                     <div className="dash-grid">
                       <section className="card chart-card">
-                        <h3>전체 유형별 정답률 (약한 순)</h3>
+                        <h2>전체 유형별 정답률 (약한 순)</h2>
                         {typeStats.length === 0 ? (
                           <p className="empty-note">유형별 기록이 아직 없어요. 회차 제출이 쌓이면 유형별 평균이 떠요.</p>
                         ) : (
@@ -1209,7 +1211,7 @@ export default function Home() {
                       </section>
 
                       <section className="card chart-card">
-                        <h3>정답률 구간 분포</h3>
+                        <h2>정답률 구간 분포</h2>
                         {recordedStudents.length === 0 ? (
                           <p className="empty-note">아직 정답률 기록이 없어요. (기록 없음 {noRecordCount}명)</p>
                         ) : (
@@ -1232,7 +1234,7 @@ export default function Home() {
                     </div>
 
                     <section className="card chart-card dash-recent">
-                      <h3>학생별 상세 보기</h3>
+                      <h2>학생별 상세 보기</h2>
                       <div className="quick-row" style={{ marginTop: 0 }}>
                         {students.map((s) => (
                           <button
@@ -1260,14 +1262,14 @@ export default function Home() {
                 </div>
                 <button className="back-link" onClick={() => setView("overview")}>← 학습 현황으로</button>
                 <div className="detail-head">
-                  <select className="select" value={selected.id} onChange={(e) => setSelectedId(Number(e.target.value))}>
+                  <select className="select" aria-label="학생 선택" value={selected.id} onChange={(e) => setSelectedId(Number(e.target.value))}>
                     {students.map((s) => (
                       <option key={s.id} value={s.id}>{s.name} · {s.school || "학교 미입력"}{s.grade ? ` · ${s.grade}` : ""}</option>
                     ))}
                   </select>
                   <span>
                     <button className="primary-btn" onClick={copyReport}>▤ 학부모 리포트 복사</button>
-                    {copied && <span className="copied">복사됐어요</span>}
+                    {copied && <span className="copied" role="status" aria-live="polite">복사됐어요</span>}
                   </span>
                 </div>
                 <section className="kpi-row three">
@@ -1280,7 +1282,7 @@ export default function Home() {
                     <ScoreTrendPanel studentName={selected.name} history={selected.scoreHistory} showClassAverage />
                   </div>
                   <div className="card chart-card">
-                    <h3>내신 유형별 정답률 (실제 제출 기준)</h3>
+                    <h2>내신 유형별 정답률 (실제 제출 기준)</h2>
                     {selected.types.length === 0 ? (
                       <p className="empty-note">내신 유형별 기록이 아직 없어요.</p>
                     ) : (
@@ -1298,7 +1300,7 @@ export default function Home() {
                   </div>
                 </section>
                 <section className="card table-card">
-                  <h3>최근 오답 내역</h3>
+                  <h2>최근 오답 내역</h2>
                   {selected.recentWrongs.length === 0 ? (
                     <p className="empty-note">오답 기록이 없어요.</p>
                   ) : (
@@ -1318,6 +1320,18 @@ export default function Home() {
                   )}
                 </section>
                 <WeaknessPanel live={live} studentId={selected.id} exams={data.exams} aiConfigured={data.aiConfigured} />
+              </>
+            )}
+
+            {view === "detail" && !selected && (
+              <>
+                <div className="page-head">
+                  <div>
+                    <h1 className="page-title">학생 상세 분석</h1>
+                    <p className="page-subtitle">회차 추이와 유형별 약점을 봐요.</p>
+                  </div>
+                </div>
+                <p className="empty-note">등록된 학생이 없어요. 학생 관리에서 추가하세요.</p>
               </>
             )}
 
@@ -1359,9 +1373,15 @@ export default function Home() {
                       <b>데이터 연결</b>
                       <div className="meta">
                         {live
-                          ? "Supabase 실제 데이터로 동작 중이에요. 서버 라우트에서만 service key로 접근합니다."
-                          : `샘플 모드예요. Vercel 환경변수 ${session.missingEnv.join(", ")} 등록 후 재배포하면 실제 데이터로 바뀝니다.`}
+                          ? "실제 학생 데이터로 동작 중이에요."
+                          : "샘플 모드예요. 실제 데이터 연결이 완료되면 실제 학생 데이터로 바뀝니다."}
                       </div>
+                      {!live && session.missingEnv.length > 0 && (
+                        <details className="tech-details">
+                          <summary>연결 세부 정보</summary>
+                          <div className="meta">아직 등록되지 않은 연결 항목: {session.missingEnv.join(", ")}</div>
+                        </details>
+                      )}
                     </div>
                     <span className={`status ${live ? "done" : ""}`}>{live ? "연결됨" : "샘플 모드"}</span>
                   </div>
@@ -1374,11 +1394,11 @@ export default function Home() {
                     <span className={`status ${live ? "done" : ""}`}>{live ? "사용 가능" : "샘플 모드"}</span>
                   </div>
                   <div className="list-row">
-                    <div><b>AI 오답 분석</b><div className="meta">ANTHROPIC_API_KEY를 Vercel 환경변수에 넣으면 활성화돼요.</div></div>
-                    <span className={`status ${session.aiConfigured ? "done" : ""}`}>{session.aiConfigured ? "연결됨" : "키 없음"}</span>
+                    <div><b>AI 오답 분석</b><div className="meta">연결되면 AI 분석을, 연결되지 않으면 통계 기반 분석을 보여줘요.</div></div>
+                    <span className={`status ${session.aiConfigured ? "done" : ""}`}>{session.aiConfigured ? "연결됨" : "연결 안 됨"}</span>
                   </div>
                   <div className="list-row">
-                    <div><b>텔레그램 제출 알림</b><div className="meta">학생이 답안을 제출하면 텔레그램 봇으로 알려요. TELEGRAM_BOT_TOKEN과 TELEGRAM_CHAT_ID를 Vercel 환경변수에 넣으면 활성화돼요.</div></div>
+                    <div><b>텔레그램 제출 알림</b><div className="meta">학생이 답안을 제출하면 텔레그램으로 알려요.</div></div>
                     <span className={`status ${session.telegramConfigured ? "done" : ""}`}>{session.telegramConfigured ? "연결됨" : "설정 필요"}</span>
                   </div>
                   {live && (
@@ -1451,7 +1471,7 @@ function TeacherLogin({ onDone, onBack }: { onDone: () => Promise<void>; onBack:
             <label htmlFor="teacher-pw">비밀번호</label>
             <input id="teacher-pw" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="선생님 비밀번호" autoComplete="current-password" />
           </div>
-          {error && <div className="warn">{error}</div>}
+          {error && <div className="warn" role="alert">{error}</div>}
           <button className="full-btn" type="submit" disabled={busy}>{busy ? "확인 중…" : "로그인"}</button>
         </form>
         <button className="ghost-btn full-ghost" onClick={onBack}>역할 선택으로 돌아가기</button>
@@ -1556,11 +1576,11 @@ function WeaknessPanel({
 
   return (
     <section className="card table-card">
-      <h3>AI 약점 분석</h3>
+      <h2>AI 약점 분석</h2>
       <p className="meta">
         버튼을 눌렀을 때만 분석해요. 같은 데이터면 저장된 결과를 먼저 보여주고, 이름·학교·아이디는 외부 AI에 보내지 않아요.
         학부모 공개 중인 분석이 있으면 재생성한 새 분석이 학부모 코멘트와 리포트를 자동으로 교체해요.
-        {!aiConfigured && " 현재 ANTHROPIC_API_KEY가 없어 통계 기반 분석으로 표시돼요."}
+        {!aiConfigured && " 현재 AI 분석이 연결되지 않아 통계 기반 분석으로 표시돼요."}
       </p>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0" }}>
         <select className="select" value={scope} onChange={(e) => { setScope(e.target.value); setResult(null); }} aria-label="분석 범위">
@@ -1603,20 +1623,25 @@ function WeaknessPanel({
         )}
       </div>
       {!live && <p className="empty-note">샘플 모드에서는 실제 분석을 실행할 수 없어요.</p>}
-      {error && <div className="warn">{error}</div>}
+      {error && <div className="warn" role="alert">{error}</div>}
       {result && (
         <>
-          <p className={`analysis-publish-status ${result.published ? "published" : ""}`}>
+          <p className={`analysis-publish-status ${result.published ? "published" : ""}`} role="status" aria-live="polite">
             {result.published ? "학부모 화면에 공개 중입니다. 재생성하면 새 코멘트와 리포트로 교체됩니다." : "아직 학부모 화면에 공개되지 않았습니다."}
           </p>
-          <p className="meta">
+          <p className="meta" role="status" aria-live="polite">
             {result.source === "ai" ? "AI 분석" : "통계 기반 분석"}
             {result.cached ? " · 저장된 결과" : ""}
-            {result.fallbackReason ? ` · ${result.fallbackReason}` : ""}
-            {result.storageNote ? ` · ${result.storageNote}` : ""}
+            {result.fallbackReason ? " · AI 분석을 사용할 수 없어 통계 기반으로 표시해요" : ""}
           </p>
+          {(result.fallbackReason || result.storageNote) && (
+            <details className="tech-details">
+              <summary>분석 세부 정보</summary>
+              <div className="meta">{[result.fallbackReason, result.storageNote].filter(Boolean).join(" · ")}</div>
+            </details>
+          )}
           <pre className="analysis-text">{formatWeaknessAnalysis(result.analysis)}</pre>
-          <h4 style={{ margin: "18px 0 8px" }}>학부모 리포트</h4>
+          <h3 style={{ margin: "18px 0 8px" }}>학부모 리포트</h3>
           {result.analysis.report ? (
             <>
               <pre className="analysis-text">{result.analysis.report}</pre>
@@ -1685,7 +1710,7 @@ function StudentsView({
           disabled={seeding}
           onClick={async () => {
             if (!live) {
-              setNotice("샘플 모드에서는 학생을 저장할 수 없습니다. 환경변수를 먼저 등록하세요.");
+              setNotice("샘플 모드에서는 학생을 저장할 수 없습니다. 실제 데이터 연결 후 저장할 수 있어요.");
               return;
             }
             const ok = window.confirm(
@@ -1717,7 +1742,7 @@ function StudentsView({
       </div>
       {live && (
         <section className="card form-card">
-          <h3>학생 로그인 QR</h3>
+          <h2>학생 로그인 QR</h2>
           <p className="meta">학생과 학부모는 아이디만 입력하면 로그인해요.</p>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
             <button className="ghost-btn" onClick={() => setShowQr((v) => !v)}>{showQr ? "QR 닫기" : "학생 로그인 QR 보기"}</button>
@@ -1770,6 +1795,7 @@ function StudentsView({
                 <>
                   <input
                     className="inline-input"
+                    aria-label={`${s.name} 로그인 아이디`}
                     placeholder="로그인 아이디"
                     value={loginInputs[s.id] ?? s.loginId}
                     onChange={(e) => setLoginInputs((prev) => ({ ...prev, [s.id]: e.target.value }))}
@@ -1800,7 +1826,7 @@ function StudentsView({
                 disabled={deletingId === s.id}
                 onClick={async () => {
                   if (!live) {
-                    setNotice("샘플 모드에서는 학생을 삭제할 수 없습니다. 환경변수를 먼저 등록하세요.");
+                    setNotice("샘플 모드에서는 학생을 삭제할 수 없습니다. 실제 데이터 연결 후 삭제할 수 있어요.");
                     return;
                   }
                   const ok = window.confirm(
@@ -1834,7 +1860,7 @@ function StudentsView({
           e.preventDefault();
           if (!newName.trim()) return;
           if (!live) {
-            setNotice("샘플 모드에서는 학생을 저장할 수 없습니다. 환경변수를 먼저 등록하세요.");
+            setNotice("샘플 모드에서는 학생을 저장할 수 없습니다. 실제 데이터 연결 후 저장할 수 있어요.");
             return;
           }
           try {
@@ -1850,11 +1876,20 @@ function StudentsView({
           }
         }}
       >
-        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="새 학생 이름" />
-        <select value={newSchool} onChange={(e) => setNewSchool(e.target.value)}>
-          <option>대명여고</option><option>금정여고</option><option>용인고</option>
-        </select>
-        <input value={newGrade} onChange={(e) => setNewGrade(e.target.value)} placeholder="학년" style={{ width: 90 }} />
+        <label className="form-field form-field-grow">
+          <span>새 학생 이름</span>
+          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="예: 김민주" />
+        </label>
+        <label className="form-field">
+          <span>학교</span>
+          <select value={newSchool} onChange={(e) => setNewSchool(e.target.value)}>
+            <option>대명여고</option><option>금정여고</option><option>용인고</option>
+          </select>
+        </label>
+        <label className="form-field">
+          <span>학년</span>
+          <input value={newGrade} onChange={(e) => setNewGrade(e.target.value)} placeholder="예: 고1" style={{ width: 90 }} />
+        </label>
         <button className="primary-btn" type="submit">학생 추가</button>
       </form>
       {!live && <p className="sample-note">샘플 모드라 추가·발급·삭제·실제 학생 8명 등록은 저장되지 않아요.</p>}
@@ -1915,16 +1950,18 @@ function ExamsView({
       </div>
 
       <section className="card form-card">
-        <h3>verified 파일 자동 등록</h3>
+        <h2>검수 완료 파일 자동 등록</h2>
         <p className="meta">
-          파이프라인이 만든 verified 파일을 고르면 문항 수와 상관없이 정답·유형·문항별 배점을 읽어요.
-          서답형 소문항은 따로 나눠 입력받습니다. 파이프라인 자동 동기화가 켜지면 이 과정도 자동으로 됩니다.
+          검수가 끝난 문제 파일(파일명에 verified 표시)을 고르면 문항 수와 상관없이 정답·유형·문항별 배점을 읽어요.
+          서답형 소문항은 따로 나눠 입력받습니다. 자동 등록이 켜지면 이 과정도 자동으로 됩니다.
         </p>
         <div className="form-grid">
-          <input
+          <label className="form-field">
+            <span>검수 완료 문제 파일</span>
+            <input
             type="file"
             accept=".md,text/markdown,text/plain"
-            aria-label="verified markdown 파일"
+            aria-label="검수 완료 문제 파일"
             onChange={async (e) => {
               const file = e.target.files?.[0];
               setImportPreview(null);
@@ -1970,13 +2007,17 @@ function ExamsView({
                 setImportBusy(false);
               }
             }}
-          />
-          <select value={examSchool} onChange={(e) => setExamSchool(e.target.value)} aria-label="자동 등록 대상 학교">
-            <option>대명여고</option><option>금정여고</option><option>용인고</option><option value="">전체 학교</option>
-          </select>
+            />
+          </label>
+          <label className="form-field">
+            <span>대상 학교</span>
+            <select value={examSchool} onChange={(e) => setExamSchool(e.target.value)}>
+              <option>대명여고</option><option>금정여고</option><option>용인고</option><option value="">전체 학교</option>
+            </select>
+          </label>
         </div>
         {importPreview && (
-          <p className="meta" style={{ margin: "12px 0 0" }}>
+          <p className="meta" style={{ margin: "12px 0 0" }} role="status" aria-live="polite">
             {importPreview.title} · 전체 {importPreview.questionCount}문항
             (객관식 {importPreview.objectiveCount} · 서답형 {importPreview.writtenCount}) · {importPreview.maxScore}점 만점
             {importPreview.multiAnswerQuestions.length > 0 &&
@@ -2046,7 +2087,7 @@ function ExamsView({
                     : body.updated
                       ? `기존 회차를 업데이트하고 제출 ${body.regraded ?? 0}건을 재채점했어요.`
                       : `자동 등록했어요 (${body.questionCount}문항, ${importOpen ? "열린 회차" : "닫힌 회차"}).` +
-                          (body.rubricSaved === false ? " 채점 기준 저장은 schema_v8.sql 실행 후부터 됩니다." : ""),
+                          (body.rubricSaved === false ? " 단, 채점 기준은 아직 저장되지 않았어요. 저장 기능 연결이 필요합니다." : ""),
                 );
                 setImportFile(null);
                 setImportPreview(null);
@@ -2064,8 +2105,8 @@ function ExamsView({
       </section>
 
       <section className="card form-card">
-        <h3>회차 등록 (정답표)</h3>
-        <p className="meta">종이 시험지를 나눠주고 학생은 로그인해서 답만 입력해요. 정답은 24135…처럼 이어서 입력하세요. 이 빠른 입력은 문항마다 정답 1개만 지원해요. 복수 정답 문항은 verified 파일로 등록하세요.</p>
+        <h2>회차 등록 (정답표)</h2>
+        <p className="meta">종이 시험지를 나눠주고 학생은 로그인해서 답만 입력해요. 정답은 24135…처럼 이어서 입력하세요. 이 빠른 입력은 문항마다 정답 1개만 지원해요. 복수 정답 문항은 검수 완료 파일로 등록하세요.</p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
           <button
             type="button"
@@ -2091,7 +2132,7 @@ function ExamsView({
           onSubmit={async (e) => {
             e.preventDefault();
             if (!live) {
-              setNotice("샘플 모드에서는 회차를 저장할 수 없습니다. 환경변수를 먼저 등록하세요.");
+              setNotice("샘플 모드에서는 회차를 저장할 수 없습니다. 실제 데이터 연결 후 저장할 수 있어요.");
               return;
             }
             if (qtypeMismatch) {
@@ -2112,7 +2153,7 @@ function ExamsView({
               setNotice(
                 `회차를 등록했어요 (${body.questionCount}문항).` +
                   (deadline && body.deadlineSaved === false
-                    ? " 단, 마감일은 아직 저장할 수 없어요. Supabase에서 schema_v6.sql을 실행해주세요."
+                    ? " 단, 마감일은 아직 저장되지 않았어요. 저장 기능 연결이 필요합니다."
                     : ""),
               );
               await onChanged();
@@ -2122,12 +2163,24 @@ function ExamsView({
           }}
         >
           <div className="form-grid">
-            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="회차 제목 (예: 기말 1회차)" />
-            <select value={examSchool} onChange={(e) => setExamSchool(e.target.value)}>
-              <option>대명여고</option><option>금정여고</option><option>용인고</option><option value="">전체 학교</option>
-            </select>
-            <input value={answerString} onChange={(e) => setAnswerString(e.target.value)} placeholder="객관식 정답 빠른 입력 · 문항당 1개 (예: 24135…)" />
-            <input value={qtypes} onChange={(e) => setQtypes(e.target.value)} placeholder="유형 목록 쉼표 구분 (예: 빈칸,어법,삽입…)" />
+            <label className="form-field">
+              <span>회차 제목</span>
+              <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="예: 기말 1회차" />
+            </label>
+            <label className="form-field">
+              <span>대상 학교</span>
+              <select value={examSchool} onChange={(e) => setExamSchool(e.target.value)}>
+                <option>대명여고</option><option>금정여고</option><option>용인고</option><option value="">전체 학교</option>
+              </select>
+            </label>
+            <label className="form-field">
+              <span>객관식 정답 빠른 입력 (문항당 1개)</span>
+              <input value={answerString} onChange={(e) => setAnswerString(e.target.value)} placeholder="예: 24135…" />
+            </label>
+            <label className="form-field">
+              <span>유형 목록 (쉼표 구분)</span>
+              <input value={qtypes} onChange={(e) => setQtypes(e.target.value)} placeholder="예: 빈칸,어법,삽입…" />
+            </label>
             <label className="inline-label">
               서답형 개수
               <input type="number" min={0} max={500} value={writtenCount} onChange={(e) => setWrittenCount(Number(e.target.value))} style={{ width: 80 }} />
@@ -2153,13 +2206,17 @@ function ExamsView({
             </span>
           </div>
           {writtenCount > 0 && (
-            <textarea
-              className="form-textarea"
-              value={writtenAnswers}
-              onChange={(e) => setWrittenAnswers(e.target.value)}
-              placeholder="서답형 모범답안을 한 줄에 하나씩 입력하세요"
-              rows={Math.min(12, Math.max(3, writtenCount))}
-            />
+            <label className="form-field" style={{ marginTop: 10 }}>
+              <span>서답형 모범답안 (한 줄에 하나씩)</span>
+              <textarea
+                className="form-textarea"
+                style={{ marginTop: 0 }}
+                value={writtenAnswers}
+                onChange={(e) => setWrittenAnswers(e.target.value)}
+                placeholder="모범답안을 한 줄에 하나씩 입력하세요"
+                rows={Math.min(12, Math.max(3, writtenCount))}
+              />
+            </label>
           )}
           <p className="meta" style={{ margin: "12px 0 0" }}>
             {examSchool
@@ -2287,7 +2344,7 @@ function ExamsView({
                   disabled={examBusy}
                   onClick={async () => {
                     const ok = window.confirm(
-                      `「${exam.title}」 회차를 삭제할까요?\n\n제출 ${exam.submittedCount}건이 연결돼 있어요. 삭제 전 설정 화면에서 백업 내보내기를 해두는 걸 권해요.\nschema_v8 실행 후에는 휴지통으로 이동해 복원할 수 있고, 실행 전에는 제출 기록까지 영구 삭제돼요.`,
+                      `「${exam.title}」 회차를 삭제할까요?\n\n제출 ${exam.submittedCount}건이 연결돼 있어요. 삭제 전 설정 화면에서 백업 내보내기를 해두는 걸 권해요.\n휴지통 복원이 가능한 상태에서는 휴지통으로 이동하고, 그렇지 않으면 제출 기록까지 영구 삭제돼요.`,
                     );
                     if (!ok) return;
                     if (!window.confirm("정말 삭제할까요?")) return;
@@ -2340,7 +2397,7 @@ function ExamsView({
           )}
           {exam.sections.length > 0 && (
             <div className="pending-block" style={{ margin: "0 18px 16px" }}>
-              <b>DAY 섹션{exam.title.startsWith("ENGRAM UNIT") ? " · 순차 해금 마스터 스위치" : ""}</b>
+              <b>DAY 섹션{exam.title.startsWith("ENGRAM UNIT") ? " · 순차 해금" : ""}</b>
               {exam.sections.map((section) => {
                 const d = deadlineInfo(section.deadlineAt);
                 return (
@@ -2403,7 +2460,7 @@ function ExamsView({
                                   isOpen: !section.isOpen,
                                 }),
                               });
-                              setNotice(section.isOpen ? `${section.name} 마스터를 닫았어요.` : `${section.name} 마스터를 열었어요. ENGRAM은 이전 DAY를 제출한 학생에게만 순서대로 열려요.`);
+                              setNotice(section.isOpen ? `${section.name} DAY를 닫았어요.` : `${section.name} DAY를 열었어요. ENGRAM은 이전 DAY를 제출한 학생에게만 순서대로 열려요.`);
                               await onChanged();
                             } catch (err) {
                               setNotice(err instanceof Error ? err.message : "변경하지 못했습니다.");
@@ -2412,11 +2469,11 @@ function ExamsView({
                             }
                           }}
                         >
-                          {section.isOpen ? "마스터 닫기" : "마스터 열기"}
+                          {section.isOpen ? "DAY 닫기" : "DAY 열기"}
                         </button>
                       </>
                     )}
-                    <span className={`status ${section.isOpen ? "" : "done"}`}>{section.isOpen ? "마스터 열림" : "마스터 닫힘"}</span>
+                    <span className={`status ${section.isOpen ? "" : "done"}`}>{section.isOpen ? "열림" : "닫힘"}</span>
                   </div>
                 );
               })}
@@ -2620,7 +2677,7 @@ function ExamsView({
 
       {live && pending.length > 0 && (
         <section className="card form-card">
-          <h3>서답형 채점 확인 대기 ({pending.length}건)</h3>
+          <h2>서답형 채점 확인 대기 ({pending.length}건)</h2>
           {pending.map((sub) => (
             <div key={sub.id} className="pending-block">
               <b>{sub.studentName}</b> · {sub.examTitle}{sub.sectionName ? ` ${sub.sectionName}` : ""} · 현재 {sub.score}/{sub.maxScore}점
@@ -2694,7 +2751,7 @@ function ExamsView({
 
       {live && (
         <section className="card form-card">
-          <h3>최근 제출 · AI 약점 분석</h3>
+          <h2>최근 제출 · AI 약점 분석</h2>
           {data.submissions.length === 0 && <p className="empty-note">아직 제출이 없어요.</p>}
           {data.submissions.slice(0, 10).map((sub) => (
             <div key={sub.id} className="pending-block">
@@ -2731,7 +2788,7 @@ function ExamsView({
               {analysisResult[sub.id] && <pre className="analysis-text">{analysisResult[sub.id]}</pre>}
             </div>
           ))}
-          {!data.aiConfigured && <p className="empty-note">ANTHROPIC_API_KEY가 없으면 통계 기반 약점 분석으로 표시돼요.</p>}
+          {!data.aiConfigured && <p className="empty-note">AI 분석이 연결되지 않으면 통계 기반 약점 분석으로 표시돼요.</p>}
         </section>
       )}
     </>
@@ -2796,7 +2853,8 @@ function StudentMode({
   const [baseExam, setBaseExam] = useState<StudentExam | null>(null);
   const [sectionId, setSectionId] = useState<number | null>(null);
   const [answers, setAnswers] = useState<Record<number, string>>({});
-  const [current, setCurrent] = useState(0);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [submitBusy, setSubmitBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
   const [draftNotice, setDraftNotice] = useState("");
@@ -2900,7 +2958,6 @@ function StudentMode({
       setDraftNotice("");
     }
     setReadOnly(Boolean(active.submission && !active.submission.editable));
-    setCurrent(0);
     setConfirming(false);
     setResult(null);
     setError("");
@@ -2921,8 +2978,20 @@ function StudentMode({
   }, [answers, exam, student, readOnly, result]);
 
 
+  const jumpToQuestion = (question: StudentExam["questions"][number]) => {
+    const target = document.getElementById(`question-${question.id}`);
+    if (!target) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+    const focusTarget =
+      target instanceof HTMLTextAreaElement
+        ? target
+        : target.querySelector<HTMLButtonElement>("button:not(:disabled)");
+    (focusTarget ?? target).focus({ preventScroll: true });
+  };
+
   const submit = async () => {
-    if (!exam) return;
+    if (!exam || submitBusy) return;
     const incompleteMultiIndex = exam.questions.findIndex((q) => {
       if (q.kind === "서답형" || (q.answerCount || 1) <= 1) return false;
       const selectedCount = objectiveSelections(answers[q.id]).length;
@@ -2931,8 +3000,8 @@ function StudentMode({
     if (incompleteMultiIndex !== -1) {
       const q = exam.questions[incompleteMultiIndex];
       const selectedCount = objectiveSelections(answers[q.id]).length;
-      setCurrent(incompleteMultiIndex);
       setConfirming(false);
+      jumpToQuestion(q);
       setSelectionNotice(
         selectedCount < q.answerCount
           ? `${q.label}번은 정답 ${q.answerCount}개를 모두 골라야 해요. 현재 ${selectedCount}개만 골랐어요.`
@@ -2945,6 +3014,7 @@ function StudentMode({
       return;
     }
     setError("");
+    setSubmitBusy(true);
     try {
       if (!live) {
         const details = exam.questions.map((q, i) => ({
@@ -2989,6 +3059,8 @@ function StudentMode({
         return;
       }
       setError(err instanceof Error ? err.message : "제출하지 못했습니다.");
+    } finally {
+      setSubmitBusy(false);
     }
   };
 
@@ -3009,13 +3081,15 @@ function StudentMode({
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (loginBusy) return;
                 setError("");
-                if (!live) {
-                  setStudent({ id: 0, name: "샘플 학생", school: "" });
-                  startExam(sampleExam);
-                  return;
-                }
+                setLoginBusy(true);
                 try {
+                  if (!live) {
+                    setStudent({ id: 0, name: "샘플 학생", school: "" });
+                    startExam(sampleExam);
+                    return;
+                  }
                   const body = await fetchJson("/api/student/login", {
                     method: "POST",
                     body: JSON.stringify({ loginId }),
@@ -3024,19 +3098,21 @@ function StudentMode({
                   await onSessionChange();
                 } catch (err) {
                   setError(err instanceof Error ? err.message : "로그인하지 못했습니다.");
+                } finally {
+                  setLoginBusy(false);
                 }
               }}
             >
               <div className="field">
                 <label htmlFor="login-id">아이디</label>
-                <input id="login-id" value={loginId} onChange={(e) => setLoginId(e.target.value)} placeholder="예: minju01" autoComplete="username" />
+                <input id="login-id" value={loginId} disabled={loginBusy} onChange={(e) => setLoginId(e.target.value)} placeholder="예: minju01" autoComplete="username" />
               </div>
-              {error && <div className="warn">{error}</div>}
-              <button className="full-btn" type="submit">로그인</button>
+              {error && <div className="warn" role="alert">{error}</div>}
+              <button className="full-btn" type="submit" disabled={loginBusy}>{loginBusy ? "확인 중…" : "로그인"}</button>
             </form>
             <p className="login-hint">아이디를 잊었으면 선생님께 확인하세요.</p>
             {!live && (
-              <p className="login-hint">샘플 모드라 아무 값이나 넣어도 답안 화면으로 넘어가요.<br />환경변수를 등록하면 실제 학생 계정으로 인증합니다.</p>
+              <p className="login-hint">샘플 모드라 아무 값이나 넣어도 답안 화면으로 넘어가요.<br />실제 데이터에서는 등록된 학생 아이디가 필요해요.</p>
             )}
           </>
         ) : result && exam ? (
@@ -3044,7 +3120,7 @@ function StudentMode({
             <div className="phone-top">
               <button aria-label="처음으로" onClick={() => { setResult(null); setExam(null); }}>‹</button>
               <h1>채점 결과</h1>
-              <span style={{ width: 28 }} />
+              <span style={{ width: 44 }} />
             </div>
             <div className="result">
               <div className="score">{result.score}점</div>
@@ -3054,11 +3130,11 @@ function StudentMode({
               </p>
             </div>
             {result.needsReview && (
-              <div className="notice">서술형 답안은 선생님 확인 후 점수가 반영돼요. 지금 점수는 객관식 기준이에요.</div>
+              <div className="notice" role="status" aria-live="polite">서술형 답안은 선생님 확인 후 점수가 반영돼요. 지금 점수는 객관식 기준이에요.</div>
             )}
             {result.details.some((d) => !d.isCorrect) && (
               <div className="wrong-list">
-                <h3>틀린 문항</h3>
+                <h2>틀린 문항</h2>
                 {result.details.filter((d) => !d.isCorrect).map((d, i) => (
                   <div className="list-row" key={i}>
                     <div>
@@ -3089,8 +3165,8 @@ function StudentMode({
           <>
             <div className="phone-top">
               <button aria-label="회차 목록으로" onClick={() => { setExam(null); setBaseExam(null); }}>‹</button>
-              <h1>DAY 선택</h1>
-              <span style={{ width: 28 }} />
+              <span className="phone-title">DAY 선택</span>
+              <span style={{ width: 44 }} />
             </div>
             <div className="exam-heading">
               <small>{exam.school ? `${exam.school} · ` : ""}{exam.title}</small>
@@ -3145,12 +3221,12 @@ function StudentMode({
               </div>
             </div>
             {(() => { const d = deadlineInfo(exam.deadlineAt); return d && exam.isOpen ? (
-              <div className={d.urgent || d.overdue ? "warn" : "notice"}>{d.label}{d.urgent ? " · 마감 임박이에요" : ""}</div>
+              <div className={d.urgent || d.overdue ? "warn" : "notice"} role="status" aria-live="polite">{d.label}{d.urgent ? " · 마감 임박이에요" : ""}</div>
             ) : null; })()}
-            {draftNotice && !readOnly && <div className="notice">{draftNotice}</div>}
+            {draftNotice && !readOnly && <div className="notice" role="status" aria-live="polite">{draftNotice}</div>}
             {!readOnly && <p className="meta">입력한 답은 이 기기에 자동 임시저장돼요. 새로고침해도 이어서 입력할 수 있어요.</p>}
             {exam.submission && (
-              <div className="notice">
+              <div className="notice" role="status" aria-live="polite">
                 {formatSubmittedAt(exam.submission.submittedAt)} 제출 · {exam.submission.score}/{exam.submission.maxScore}점
                 {exam.submission.needsReview ? " · 서술형 확인 대기" : ""}
                 {readOnly ? ` · ${exam.submission.editBlockedReason}` : " · 회차가 열려 있는 동안 수정할 수 있어요."}
@@ -3158,7 +3234,7 @@ function StudentMode({
             )}
             {exam.submission && exam.submission.details.some((d) => !d.isCorrect) && (
               <div className="wrong-list">
-                <h3>틀린 문항</h3>
+                <h2>틀린 문항</h2>
                 {exam.submission.details.filter((d) => !d.isCorrect).map((d) => (
                   <div className="list-row" key={d.questionId}>
                     <div>
@@ -3178,7 +3254,7 @@ function StudentMode({
               </div>
               <span>{answeredCount === exam.questions.length ? "모두 답했어요" : `${exam.questions.length - answeredCount}문항 남았어요`}</span>
             </div>
-            {selectionNotice && <div className="warn">{selectionNotice}</div>}
+            {selectionNotice && <div className="warn" role="alert">{selectionNotice}</div>}
             <div className="omr-sheet" aria-label="OMR 답안지">
               <div className="omr-head">
                 <span>문항</span>
@@ -3191,7 +3267,7 @@ function StudentMode({
                 const complete = isQuestionComplete(q, answers);
                 const missing = confirming && !complete;
                 return (
-                  <div key={q.id} className={`omr-row ${complete ? "complete" : ""} ${missing ? "missing" : ""}`}>
+                  <div key={q.id} id={`question-${q.id}`} tabIndex={-1} className={`omr-row ${complete ? "complete" : ""} ${missing ? "missing" : ""}`}>
                     <div className="omr-number">
                       <b>{q.label}</b>
                       {required > 1 && <small>{required}개 선택</small>}
@@ -3202,7 +3278,7 @@ function StudentMode({
                         <button
                           key={n}
                           type="button"
-                          disabled={readOnly}
+                          disabled={readOnly || submitBusy}
                           aria-pressed={isSelected}
                           aria-label={`${q.label}번 ${n}번 선택지${required > 1 ? `, 정답 ${required}개 중 ${selected.length}개 선택됨` : ""}`}
                           className={`omr-bubble ${isSelected ? "selected" : ""}`}
@@ -3236,14 +3312,16 @@ function StudentMode({
             </div>
             {exam.questions.some((q) => q.kind === "서답형") && (
               <div className="written-section">
-                <h3>서술형 답안</h3>
+                <h2>서술형 답안</h2>
                 {exam.questions.filter((q) => q.kind === "서답형").map((q) => (
                   <label key={q.id} className={`written-row ${confirming && !isQuestionComplete(q, answers) ? "missing" : ""}`}>
                     <span>{q.label}번 · {q.points}점{confirming && !isQuestionComplete(q, answers) ? " · 미입력" : ""}</span>
                     <textarea
+                      id={`question-${q.id}`}
                       className="written-input"
                       rows={4}
                       readOnly={readOnly}
+                      disabled={submitBusy}
                       value={answers[q.id] ?? ""}
                       onChange={(e) => {
                         setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }));
@@ -3258,15 +3336,17 @@ function StudentMode({
               </div>
             )}
             <div className="submit-dock">
-              {error && <div className="warn">{error}</div>}
+              {error && <div className="warn" role="alert">{error}</div>}
               {unanswered > 0 && confirming && (
-                <div className="warn">
+                <div className="warn" role="alert">
                   <span className="warn-icon">!</span> 미입력 문항: {exam.questions.filter((q) => !isQuestionComplete(q, answers)).map((q) => `${q.label}번`).join(", ")}
                   <button
+                    type="button"
                     className="warn-jump"
+                    disabled={submitBusy}
                     onClick={() => {
-                      const first = exam.questions.findIndex((q) => !isQuestionComplete(q, answers));
-                      if (first !== -1) setCurrent(first);
+                      const first = exam.questions.find((q) => !isQuestionComplete(q, answers));
+                      if (first) jumpToQuestion(first);
                     }}
                   >
                     첫 미응답으로 이동
@@ -3281,8 +3361,8 @@ function StudentMode({
                     <b>{answeredCount}/{exam.questions.length}</b>
                     <span>{unanswered > 0 ? `${unanswered}문항 남음` : "제출 준비 완료"}</span>
                   </div>
-                  <button className="full-btn" onClick={submit}>
-                    {confirming && unanswered > 0 ? "그래도 제출" : exam.submission ? "수정 제출" : "제출하기"}
+                  <button className="full-btn" type="button" onClick={submit} disabled={submitBusy} aria-live="polite">
+                    {submitBusy ? "제출 중…" : confirming && unanswered > 0 ? "그래도 제출" : exam.submission ? "수정 제출" : "제출하기"}
                   </button>
                 </div>
               )}
@@ -3293,7 +3373,7 @@ function StudentMode({
             <div className="phone-top">
               <button aria-label="선생님 화면으로" onClick={onBack}>‹</button>
               <h1>{student?.name}님</h1>
-              <span style={{ width: 28 }} />
+              <span style={{ width: 44 }} />
             </div>
             <p className="meta" style={{ marginTop: 14 }}>풀 회차를 선택하세요. 문제는 종이 시험지를 보세요.</p>
             {exams && exams.some((e) => e.isOpen) && (() => {
@@ -3330,7 +3410,7 @@ function StudentMode({
               return (
                 <section className={`homework-card student-homework ${remaining.length > 0 ? "has-remaining" : ""}`}>
                   <div className="homework-head">
-                    <h3>숙제 현황</h3>
+                    <h2>숙제 현황</h2>
                     <span className={`tag ${remaining.length > 0 ? "amber" : "green"}`}>
                       {remaining.length > 0 ? "지금 할 숙제 1개" : "숙제를 다 했어요"}
                     </span>
@@ -3353,9 +3433,9 @@ function StudentMode({
                 </section>
               );
             })()}
-            {error && <div className="warn">{error}</div>}
+            {error && <div className="warn" role="alert">{error}</div>}
             {!exams ? (
-              <p className="empty-note">회차를 불러오는 중이에요…</p>
+              <p className="empty-note" role="status" aria-live="polite">회차를 불러오는 중이에요…</p>
             ) : exams.length === 0 ? (
               <p className="empty-note">지금 풀 수 있는 회차가 없어요. 선생님이 회차를 열면 여기에 나타나요.</p>
             ) : (
@@ -3397,7 +3477,7 @@ function StudentMode({
             )}
             {stats && (
               <section className="card form-card" style={{ marginTop: 18 }}>
-                <h3>내 내신 기록{stats.mode === "sample" ? " (샘플)" : ""}</h3>
+                <h2>내 내신 기록{stats.mode === "sample" ? " (샘플)" : ""}</h2>
                 {stats.rounds.length === 0 ? (
                   <p className="empty-note">
                     아직 제출한 내신 회차가 없어요.
@@ -3519,7 +3599,7 @@ function RoleSelect({
             </button>
           ))}
         </div>
-        {!live && <p className="login-hint">샘플 모드예요. 실제 데이터는 환경변수 등록 후 연결됩니다.</p>}
+        {!live && <p className="login-hint">샘플 모드예요. 실제 데이터 연결 후 실제 학생 기록이 표시됩니다.</p>}
       </div>
     </div>
   );
@@ -3611,9 +3691,10 @@ function ParentMode({
                 onChange={(e) => setLoginId(e.target.value)}
                 placeholder="예: minju01"
                 autoComplete="username"
+                disabled={busy}
               />
             </div>
-            {error && <div className="warn">{error}</div>}
+            {error && <div className="warn" role="alert">{error}</div>}
             <button className="full-btn" type="submit" disabled={busy}>{busy ? "확인 중…" : "자녀 리포트 보기"}</button>
           </form>
           <p className="login-hint">자녀 아이디를 잊었으면 선생님께 확인하세요.</p>
@@ -3663,6 +3744,10 @@ function ParentMode({
         {!live && (
           <div className="sample-banner">샘플 모드예요. 아래 수치는 화면 확인용 예시입니다.</div>
         )}
+        <div className="parent-identity">
+          <h1>{child.name} 학생</h1>
+          <span className="meta">{child.school || "학교 미입력"}{child.grade ? ` · ${child.grade}` : ""}</span>
+        </div>
         {(() => {
           const homework = selectCurrentHomework(
             [...view.openExams]
@@ -3676,7 +3761,7 @@ function ParentMode({
           return (
             <section className={`card homework-card ${remaining > 0 ? "has-remaining" : ""}`}>
               <div className="homework-head">
-                <h3>숙제 현황</h3>
+                <h2>숙제 현황</h2>
                 <span className={`tag ${homework.length === 0 ? "gray" : remaining > 0 ? "amber" : "green"}`}>
                   {homework.length === 0
                     ? "진행 중인 숙제 없음"
@@ -3731,11 +3816,21 @@ function ParentMode({
           ))}
         </div>
 
-        {parentTab === "progress" && child.engramProgress && level && (
+        {parentTab === "progress" && (!child.engramProgress || child.engramProgress.total === 0 || !level) && (
+          <section className="card parent-progress-card">
+            <h2>{child.name} 학생 ENGRAM 진도 · 수준</h2>
+            <p className="empty-note">
+              아직 {child.name} 학생의 ENGRAM 진도 기록이 없어요. 첫 DAY를 제출하면 완료한 DAY와 유형별 수준이 여기에 표시돼요.
+              지금 할 숙제는 위 숙제 현황에서 확인할 수 있어요.
+            </p>
+          </section>
+        )}
+
+        {parentTab === "progress" && child.engramProgress && child.engramProgress.total > 0 && level && (
           <section className="card parent-progress-card">
             <div className="parent-progress-head">
               <div>
-                <h3>ENGRAM 진도 · 수준</h3>
+                <h2>{child.name} 학생 ENGRAM 진도 · 수준</h2>
                 <p className="meta">예상 내신 점수와 분리한 유형훈련 수준이에요.</p>
               </div>
               <span className="level-stage">{level.stage}{level.provisional ? " · 잠정" : ""}</span>
@@ -3817,7 +3912,7 @@ function ParentMode({
             <ScoreTrendPanel studentName={child.name} history={child.scoreHistory} showClassAverage={false} />
           </section>
           <section className="card chart-card">
-            <h3>내신 유형별 약점</h3>
+            <h2>내신 유형별 약점</h2>
             {child.types.length === 0 ? (
               <p className="empty-note">아직 내신 오답 기록이 없어요.</p>
             ) : (
@@ -3847,7 +3942,7 @@ function ParentMode({
 
         {parentTab === "homework" && (
         <section className="card list-card">
-          <h3 className="parent-section-title">최근 제출 회차</h3>
+          <h2 className="parent-section-title">최근 제출 회차</h2>
           {view.submissions.length === 0 ? (
             <p className="empty-note">아직 제출한 회차가 없어요.</p>
           ) : (
@@ -3881,7 +3976,7 @@ function ParentMode({
         {parentTab === "results" && (
         <>
         <section className="card list-card">
-          <h3 className="parent-section-title">DAY별 정답률 추이</h3>
+          <h2 className="parent-section-title">DAY별 정답률 추이</h2>
           {(() => {
             const engramSubs = view.submissions.filter((sub) => sub.examTitle.includes("ENGRAM")).slice().reverse();
             if (engramSubs.length === 0) return <p className="empty-note">첫 DAY를 제출하면 추이가 표시돼요.</p>;
@@ -3903,7 +3998,7 @@ function ParentMode({
         </section>
 
         <section className="card list-card">
-          <h3 className="parent-section-title">오답노트</h3>
+          <h2 className="parent-section-title">오답노트</h2>
           {view.wrongsByType.length === 0 ? (
             <p className="empty-note">아직 틀린 문항이 없어요.</p>
           ) : (
@@ -3921,7 +4016,7 @@ function ParentMode({
 
         <section className="card form-card">
           <div className="detail-head">
-            <h3>선생님 리포트</h3>
+            <h2>선생님 리포트</h2>
             <span>
               <button
                 className="ghost-btn"
@@ -3933,7 +4028,7 @@ function ParentMode({
               >
                 리포트 복사
               </button>
-              {copied && <span className="copied">복사됐어요</span>}
+              {copied && <span className="copied" role="status" aria-live="polite">복사됐어요</span>}
             </span>
           </div>
           <pre className="analysis-text">{view.report}</pre>
