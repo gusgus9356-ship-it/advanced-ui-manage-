@@ -55,6 +55,17 @@ export function sampleDashboard(): DashboardData {
       spark: s.spark,
       types: s.types,
       rounds: s.rounds,
+      scoreHistory: {
+        assessment: s.rounds.map((rate, i) => ({
+          title: `샘플 내신 ${i + 1}회`,
+          takenAt: new Date(Date.now() - (s.rounds.length - 1 - i) * 7 * 24 * 3600 * 1000).toISOString(),
+          score: rate,
+          maxScore: 100,
+          rate,
+          classAverageRate: Math.max(0, Math.min(100, rate + (i % 2 === 0 ? 4 : -3))),
+        })),
+        training: [],
+      },
       wrongTotal: s.wrongTotal,
       assessmentCount: s.rounds.length,
       care: Boolean(s.care),
@@ -293,6 +304,31 @@ export async function liveDashboard(): Promise<DashboardData> {
     target.set(sid, list);
   }
 
+  // 같은 회차 제목으로 응시한 학생들의 평균. 2명 미만이면 비교값으로 쓰지 않는다.
+  const classAverageByTitle = new Map<string, number | null>();
+  {
+    const grouped = new Map<string, number[]>();
+    for (const a of assessments) {
+      const key = `${assessmentIsTraining(a) ? "training" : "assessment"}:${String(a.title ?? "").trim()}`;
+      grouped.set(key, [...(grouped.get(key) ?? []), pct(Number(a.score), Number(a.max_score))]);
+    }
+    for (const [key, values] of grouped) {
+      classAverageByTitle.set(
+        key,
+        values.length >= 2 ? Math.round((values.reduce((x, y) => x + y, 0) / values.length) * 10) / 10 : null,
+      );
+    }
+  }
+  const toScoreHistory = (rows: Row[], kind: "assessment" | "training") =>
+    rows.map((a) => ({
+      title: String(a.title ?? "회차"),
+      takenAt: String(a.taken_at ?? ""),
+      score: Number(a.score),
+      maxScore: Number(a.max_score),
+      rate: pct(Number(a.score), Number(a.max_score)),
+      classAverageRate: classAverageByTitle.get(`${kind}:${String(a.title ?? "").trim()}`) ?? null,
+    }));
+
   const summaries: StudentSummary[] = students.map((s, i) => {
     const id = Number(s.id);
     const records = byStudent.get(id) ?? [];
@@ -338,6 +374,10 @@ export async function liveDashboard(): Promise<DashboardData> {
       spark: pcts.slice(-8),
       types: actualTypes.map((t) => ({ label: t.label, value: Math.round(t.value), count: t.count })),
       rounds: pcts,
+      scoreHistory: {
+        assessment: toScoreHistory(records, "assessment"),
+        training: toScoreHistory(trainingByStudent.get(id) ?? [], "training"),
+      },
       wrongTotal,
       assessmentCount: pcts.length,
       care: predicted !== null && predicted < 60,
@@ -611,7 +651,16 @@ export async function parentViewData(studentId: number): Promise<ParentViewData 
   const data = await getDashboard();
   const student = data.students.find((s) => s.id === studentId);
   if (!student) return null;
-  const { loginId: _loginId, ...child } = student;
+  const { loginId: _loginId, scoreHistory, ...rest } = student;
+  const stripAverage = (points: typeof scoreHistory.assessment) =>
+    points.map(({ classAverageRate: _classAverageRate, ...point }) => point);
+  const child = {
+    ...rest,
+    scoreHistory: {
+      assessment: stripAverage(scoreHistory.assessment),
+      training: stripAverage(scoreHistory.training),
+    },
+  };
 
   let submissions: ParentSubmission[];
   let openExams: ParentOpenExam[] = [];

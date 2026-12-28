@@ -801,3 +801,12 @@ html, body { overflow-x: hidden; }
 .textbook-units{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.textbook-units span{padding:6px 10px;border:1px solid var(--line);border-radius:999px;background:#fff;font-size:13px;font-weight:700}
 @media(max-width:640px){.textbook-card{gap:18px;padding:18px}.textbook-book{width:92px}.textbook-info h3{font-size:26px}.textbook-units span{font-size:12px;padding:5px 8px}}
 @media(prefers-reduced-motion:reduce){.textbook-book img,.textbook-spine{transition:none}}
+
+/* 학생 상세 점수 추이 */
+.score-trend-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.score-trend-head h3 { margin-bottom: 4px; }
+.score-trend-select { min-width: 0; padding: 9px 12px; font-size: 13.5px; border-radius: 10px; }
+.score-trend-legend { display: flex; gap: 18px; margin: 10px 0 2px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.score-trend-legend span { display: inline-flex; align-items: center; gap: 7px; }
+.legend-line { display: inline-block; width: 24px; border-top: 3px solid #0f4c5c; border-radius: 99px; }
+.legend-line.average { border-top: 2px dashed #b0b8c1; }

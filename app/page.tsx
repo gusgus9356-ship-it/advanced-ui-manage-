@@ -9,7 +9,7 @@ import {
   summarizeEngramStudents,
 } from "@/lib/dashboard-summary";
 import { engramLevel } from "@/lib/engram-level";
-import type { DashboardData, ParentViewData, StudentExam, StudentExamSection, StudentStats, StudentSummary } from "@/lib/types";
+import type { DashboardData, ParentViewData, ScoreHistoryPoint, StudentExam, StudentExamSection, StudentStats, StudentSummary } from "@/lib/types";
 
 type View = "dashboard" | "overview" | "students" | "exams" | "prediction" | "stats" | "detail" | "settings";
 type Mode = "entry" | "teacher" | "student" | "parent";
@@ -296,6 +296,102 @@ function LineChart({ data }: { data: number[] }) {
         </g>
       ))}
     </svg>
+  );
+}
+
+type ScorePointView = Omit<ScoreHistoryPoint, "classAverageRate"> & { classAverageRate?: number | null };
+
+function formatChartDate(iso: string) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** 학생 상세용 점수 추이. 선생님 화면에서만 반 평균 점선을 함께 그린다. */
+function ScoreTrendPanel({
+  studentName,
+  history,
+  showClassAverage,
+}: {
+  studentName: string;
+  history: { assessment: ScorePointView[]; training: ScorePointView[] };
+  showClassAverage: boolean;
+}) {
+  const [kind, setKind] = useState<"assessment" | "training">("assessment");
+  const points = history[kind].slice(-12);
+  const average = points.length
+    ? Math.round((points.reduce((a, point) => a + point.rate, 0) / points.length) * 10) / 10
+    : null;
+  const recent = points.slice(-3);
+  const recentDelta = recent.length >= 2 ? Math.round((recent[recent.length - 1].rate - recent[0].rate) * 10) / 10 : null;
+  const w = 620;
+  const h = 250;
+  const padL = 38;
+  const padR = 18;
+  const padT = 28;
+  const padB = 34;
+  const x = (i: number) => (points.length === 1 ? (padL + w - padR) / 2 : padL + (i / (points.length - 1)) * (w - padL - padR));
+  const y = (v: number) => padT + (1 - Math.min(100, Math.max(0, v)) / 100) * (h - padT - padB);
+  const line = points.map((point, i) => `${x(i)},${y(point.rate)}`).join(" ");
+  const averagePoints = points
+    .map((point, i) => (point.classAverageRate === null || point.classAverageRate === undefined ? null : `${x(i)},${y(point.classAverageRate)}`))
+    .filter(Boolean)
+    .join(" ");
+  const hasClassAverage = showClassAverage && averagePoints.split(" ").filter(Boolean).length >= 2;
+  return (
+    <div className="score-trend">
+      <div className="score-trend-head">
+        <div>
+          <h3>회차 평가 점수</h3>
+          <p className="meta">
+            {points.length === 0
+              ? "아직 기록이 없어요."
+              : `${points.length}회 응시 · 평균 ${average}점${recentDelta !== null ? ` · 최근 ${recent.length}회 ${recentDelta > 0 ? "▲ 상승" : recentDelta < 0 ? "▼ 하락" : "— 유지"} (${recentDelta > 0 ? "+" : ""}${recentDelta}%p)` : ""}`}
+          </p>
+        </div>
+        <select
+          className="select score-trend-select"
+          value={kind}
+          onChange={(e) => setKind(e.target.value as "assessment" | "training")}
+          aria-label="점수 추이 종류"
+        >
+          <option value="assessment">내신 · 점수 /100</option>
+          <option value="training">ENGRAM · 정답률 /100</option>
+        </select>
+      </div>
+      {points.length === 0 ? (
+        <p className="empty-note">{kind === "assessment" ? "내신 회차를 제출하면 점수 추이가 그려져요." : "ENGRAM DAY를 제출하면 정답률 추이가 그려져요."}</p>
+      ) : (
+        <>
+          <div className="score-trend-legend">
+            <span><i className="legend-line own" />{studentName}</span>
+            {hasClassAverage && <span><i className="legend-line average" />반 평균</span>}
+          </div>
+          <svg viewBox={`0 0 ${w} ${h}`} width="100%" role="img" aria-label={`${studentName} ${kind === "assessment" ? "내신" : "ENGRAM"} 점수 추이 ${points.map((point) => `${Math.round(point.rate)}점`).join(", ")}`}>
+            {[0, 25, 50, 75, 100].map((v) => (
+              <g key={v}>
+                <line x1={padL} x2={w - padR} y1={y(v)} y2={y(v)} stroke="#e8ebef" strokeDasharray={v === 0 ? "" : "3 5"} />
+                <text x={padL - 8} y={y(v) + 4} fontSize="11" fill="#8b95a1" textAnchor="end">{v}</text>
+              </g>
+            ))}
+            {hasClassAverage && <polyline points={averagePoints} fill="none" stroke="#b0b8c1" strokeWidth="2" strokeDasharray="5 5" strokeLinecap="round" strokeLinejoin="round" />}
+            {points.length > 1 && <polyline points={line} fill="none" stroke="#0f4c5c" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />}
+            {points.map((point, i) => (
+              <g key={`${point.title}-${point.takenAt}-${i}`}>
+                <title>{`${point.title} · ${point.score}/${point.maxScore}점 · 정답률 ${point.rate}%`}</title>
+                <circle cx={x(i)} cy={y(point.rate)} r="5" fill="#0f4c5c" stroke="#fff" strokeWidth="2" />
+                <text x={x(i)} y={Math.max(14, y(point.rate) - 12)} fontSize="13" fontWeight="700" fill="#0f4c5c" textAnchor="middle">
+                  {Math.round(point.rate)}
+                </text>
+                <text x={x(i)} y={h - 10} fontSize="11" fill="#8b95a1" textAnchor="middle">
+                  {formatChartDate(point.takenAt) || `${i + 1}회`}
+                </text>
+              </g>
+            ))}
+          </svg>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -1161,8 +1257,7 @@ export default function Home() {
                 </section>
                 <section className="chart-grid">
                   <div className="card chart-card">
-                    <h3>내신 회차별 정답률 추이</h3>
-                    <LineChart data={selected.rounds} />
+                    <ScoreTrendPanel studentName={selected.name} history={selected.scoreHistory} showClassAverage />
                   </div>
                   <div className="card chart-card">
                     <h3>내신 유형별 정답률 (실제 제출 기준)</h3>
@@ -3699,8 +3794,7 @@ function ParentMode({
 
         <div className="chart-grid">
           <section className="card chart-card">
-            <h3>내신 정답률 추이</h3>
-            <LineChart data={child.rounds} />
+            <ScoreTrendPanel studentName={child.name} history={child.scoreHistory} showClassAverage={false} />
           </section>
           <section className="card chart-card">
             <h3>내신 유형별 약점</h3>

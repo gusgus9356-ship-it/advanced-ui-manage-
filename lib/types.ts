@@ -1,3 +1,13 @@
+export interface ScoreHistoryPoint {
+  title: string;
+  takenAt: string;
+  score: number;
+  maxScore: number;
+  rate: number;
+  /** 같은 회차 응시 학생 평균 정답률. 선생님 화면 전용이며 학부모 응답에서는 제거한다. */
+  classAverageRate: number | null;
+}
+
 export interface StudentSummary {
   id: number;
   name: string;
@@ -27,6 +37,7 @@ export interface StudentSummary {
   spark: number[];
   types: { label: string; value: number; count?: number }[];
   rounds: number[];
+  scoreHistory: { assessment: ScoreHistoryPoint[]; training: ScoreHistoryPoint[] };
   wrongTotal: number;
   assessmentCount: number;
   care: boolean;
@@ -115,8 +126,13 @@ export interface StudentExamQuestion {
   answerCount: number;
 }
 
-/** 학부모 화면용 자녀 요약. 로그인 아이디는 제외한다. */
-export type ParentStudentSummary = Omit<StudentSummary, "loginId">;
+/** 학부모 화면용 자녀 요약. 로그인 아이디와 반 평균 비교는 제외한다. */
+export type ParentStudentSummary = Omit<StudentSummary, "loginId" | "scoreHistory"> & {
+  scoreHistory: {
+    assessment: Omit<ScoreHistoryPoint, "classAverageRate">[];
+    training: Omit<ScoreHistoryPoint, "classAverageRate">[];
+  };
+};
 
 export interface ParentSubmission {
   id: number;
