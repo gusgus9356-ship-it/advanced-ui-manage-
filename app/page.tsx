@@ -809,7 +809,7 @@ export default function Home() {
                         <span className="bar-track engram-summary-bar">
                           <span
                             className="bar-fill"
-                            style={{ display: "block", width: `${engramSummary.percent}%`, background: "#333d4d" }}
+                            style={{ display: "block", width: `${engramSummary.percent}%`, background: "var(--violet)" }}
                           />
                         </span>
                         <div className="engram-groups">
@@ -898,7 +898,7 @@ export default function Home() {
                               )}
                             </span>
                             <span className="bar-track exam-progress-bar">
-                              <span className="bar-fill" style={{ display: "block", width: `${pct}%`, background: dl?.overdue ? "#e11d48" : dl?.urgent ? "#f59e0b" : "#333d4d" }} />
+                              <span className="bar-fill" style={{ display: "block", width: `${pct}%`, background: dl?.overdue ? "#e11d48" : dl?.urgent ? "#f59e0b" : "var(--violet)" }} />
                             </span>
                             <span className="exam-progress-count">{exam.submittedCount} / {exam.totalStudents}명 ({pct}%)</span>
                           </button>
