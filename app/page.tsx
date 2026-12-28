@@ -2838,7 +2838,7 @@ function StudentMode({
 
   return (
     <div className="student-shell">
-      <div className="phone">
+      <div className={`phone ${exam && !result && !(exam.sections.length > 0 && !sectionId) ? "omr-phone" : ""}`}>
         {!student && !exam ? (
           <>
             <div className="phone-top">
@@ -2979,9 +2979,14 @@ function StudentMode({
               <button aria-label="회차 목록으로" onClick={() => { if (baseExam && baseExam.sections.length > 0) { setExam(baseExam); setSectionId(null); } else setExam(null); }}>‹</button>
               <span />
             </div>
-            <div className="exam-heading">
-              <small>{exam.school ? `${exam.school} · ` : ""}{exam.title}</small>
-              <h1>{readOnly ? "내 답안 확인" : exam.submission ? "답안 수정" : "답안 입력"}</h1>
+            <div className="exam-heading omr-heading">
+              <div className="omr-heading-text">
+                <small>{exam.school ? `${exam.school} · ` : ""}{exam.title}</small>
+                <h1>{readOnly ? "내 답안 확인" : exam.submission ? "답안 수정" : "답안 입력"}</h1>
+              </div>
+              <div className="omr-count" aria-label={`답한 문항 ${answeredCount}개, 전체 ${exam.questions.length}개`}>
+                <b>{answeredCount}</b><span>/{exam.questions.length}</span>
+              </div>
             </div>
             {(() => { const d = deadlineInfo(exam.deadlineAt); return d && exam.isOpen ? (
               <div className={d.urgent || d.overdue ? "warn" : "notice"}>{d.label}{d.urgent ? " · 마감 임박이에요" : ""}</div>
@@ -3011,12 +3016,11 @@ function StudentMode({
                 ))}
               </div>
             )}
-            <div className="progress-head">
-              <span>답한 문항</span>
-              <span><b>{answeredCount}</b>/{exam.questions.length}</span>
-            </div>
-            <div className="progress-track">
-              <div className="progress-fill" style={{ width: `${exam.questions.length ? (answeredCount / exam.questions.length) * 100 : 0}%` }} />
+            <div className="omr-progress" aria-hidden="true">
+              <div className="progress-track">
+                <div className="progress-fill" style={{ width: `${exam.questions.length ? (answeredCount / exam.questions.length) * 100 : 0}%` }} />
+              </div>
+              <span>{answeredCount === exam.questions.length ? "모두 답했어요" : `${exam.questions.length - answeredCount}문항 남았어요`}</span>
             </div>
             {selectionNotice && <div className="warn">{selectionNotice}</div>}
             <div className="omr-sheet" aria-label="OMR 답안지">
@@ -3068,7 +3072,7 @@ function StudentMode({
                       );
                     })}
                     <div className={`omr-state ${complete ? "done" : missing ? "missing" : ""}`}>
-                      {complete ? "완료" : selected.length > 0 ? `${selected.length}/${required}` : missing ? "미입력" : "대기"}
+                      {complete ? "✓" : selected.length > 0 ? `${selected.length}/${required}` : missing ? "!" : "·"}
                     </div>
                   </div>
                 );
@@ -3116,9 +3120,15 @@ function StudentMode({
               {readOnly ? (
                 <button className="full-btn" onClick={() => { setExam(null); setExams(null); }}>회차 목록으로</button>
               ) : (
-                <button className="full-btn" onClick={submit}>
-                  {confirming && unanswered > 0 ? "그래도 제출하기" : exam.submission ? "수정해서 다시 제출하기" : "제출하기"}
-                </button>
+                <div className="submit-row">
+                  <div className="submit-summary">
+                    <b>{answeredCount}/{exam.questions.length}</b>
+                    <span>{unanswered > 0 ? `${unanswered}문항 남음` : "제출 준비 완료"}</span>
+                  </div>
+                  <button className="full-btn" onClick={submit}>
+                    {confirming && unanswered > 0 ? "그래도 제출" : exam.submission ? "수정 제출" : "제출하기"}
+                  </button>
+                </div>
               )}
             </div>
           </>

@@ -722,3 +722,53 @@ html, body { max-width: 100%; overflow-x: hidden; }
   .omr-bubble { width: 36px; height: 36px; }
   .omr-number b { font-size: 15px; }
 }
+
+/* OMR 답안지 개선: 모바일 우선, 데스크톱 중앙 카드 */
+.phone.omr-phone { max-width: 560px; }
+.omr-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.omr-heading-text { min-width: 0; }
+.omr-heading-text small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.omr-heading h1 { font-size: 24px; line-height: 1.2; }
+.omr-count { flex: 0 0 auto; min-width: 72px; padding: 8px 12px; border-radius: 14px; background: var(--violet-soft, #eef2ff); color: var(--violet); text-align: center; font-variant-numeric: tabular-nums; }
+.omr-count b { font-size: 22px; line-height: 1; }
+.omr-count span { font-size: 13px; font-weight: 800; opacity: .72; }
+.omr-progress { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+.omr-progress .progress-track { flex: 1; height: 7px; margin: 0; }
+.omr-progress span { flex: 0 0 auto; color: var(--muted); font-size: 12.5px; font-weight: 800; }
+.omr-sheet { margin-top: 14px; border: 1px solid #dbe2ea; border-radius: 20px; box-shadow: 0 10px 28px rgba(21,26,46,.06); }
+.omr-head, .omr-row { grid-template-columns: 52px repeat(5, minmax(44px, 1fr)) 44px; gap: 2px; padding: 6px 10px; }
+.omr-head { background: #f8fafc; color: #64748b; font-size: 13px; border-bottom: 1px solid #e2e8f0; }
+.omr-row { min-height: 56px; transition: background .15s ease; }
+.omr-row:nth-child(even) { background: #fcfcfd; }
+.omr-row.complete { background: #f3fbf7; }
+.omr-row.missing { background: #fff5f6; box-shadow: inset 4px 0 0 #e11d48; }
+.omr-number b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.omr-bubble { width: 44px; height: 44px; border: 1.5px solid #b6c0cf; color: #526176; font-size: 14px; transition: transform .08s ease, background .12s ease, border-color .12s ease, color .12s ease; }
+.omr-bubble:hover:not(:disabled) { border-color: var(--violet); color: var(--violet); }
+.omr-bubble:focus-visible { outline: 3px solid #c7d2fe; outline-offset: 2px; }
+.omr-bubble.selected { background: #191f2e; border-color: #191f2e; color: #fff; box-shadow: inset 0 0 0 3px #fff, 0 4px 12px rgba(25,31,46,.18); }
+.omr-state { display: grid; place-items: center; width: 28px; height: 28px; margin: 0 auto; border-radius: 50%; background: #f1f5f9; color: #94a3b8; font-size: 13px; }
+.omr-state.done { background: #d9f5e6; color: #047857; font-size: 15px; }
+.omr-state.missing { background: #ffe4e6; color: #be123c; }
+.submit-row { display: flex; align-items: stretch; gap: 12px; margin-top: 14px; }
+.submit-summary { flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; min-width: 86px; }
+.submit-summary b { font-size: 18px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.submit-summary span { margin-top: 3px; color: var(--muted); font-size: 12px; font-weight: 800; white-space: nowrap; }
+.submit-row .full-btn { flex: 1; margin-top: 0; min-height: 56px; }
+@media (max-width: 560px) {
+  .phone.omr-phone { padding: 16px 14px 18px; border-radius: 24px; }
+  .omr-heading h1 { font-size: 21px; }
+  .omr-count { min-width: 64px; padding: 7px 10px; border-radius: 12px; }
+  .omr-count b { font-size: 20px; }
+  .omr-head, .omr-row { grid-template-columns: 40px repeat(5, minmax(44px, 1fr)) 34px; gap: 0; padding: 5px 6px; }
+  .omr-row { min-height: 54px; }
+  .omr-bubble { width: 44px; height: 44px; }
+  .omr-number b { font-size: 14px; }
+  .omr-state { width: 26px; height: 26px; }
+  .submit-dock { margin: 14px -14px -18px; padding: 8px 14px calc(14px + env(safe-area-inset-bottom)); background: linear-gradient(180deg, rgba(255,255,255,0), #fff 22%); }
+  .submit-summary { min-width: 76px; }
+}
+@media (max-width: 380px) {
+  .omr-head, .omr-row { grid-template-columns: 34px repeat(5, minmax(42px, 1fr)) 30px; padding-inline: 4px; }
+  .omr-bubble { width: 42px; height: 44px; }
+}
