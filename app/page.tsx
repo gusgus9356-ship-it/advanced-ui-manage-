@@ -223,6 +223,91 @@ function StudentCard({ s, onOpen }: { s: StudentSummary; onOpen: () => void }) {
   );
 }
 
+function EmptyState({ title, desc, actionLabel, onAction }: { title: string; desc?: string; actionLabel?: string; onAction?: () => void }) {
+  return (
+    <div className="empty-state">
+      <div className="empty-state-icon"><Icon name="clipboard" size={22} /></div>
+      <b>{title}</b>
+      {desc && <p>{desc}</p>}
+      {actionLabel && onAction && <button className="ghost-btn" onClick={onAction}>{actionLabel}</button>}
+    </div>
+  );
+}
+
+function LoadingSkeleton({ label = "불러오는 중이에요" }: { label?: string }) {
+  return (
+    <div className="skeleton-wrap" aria-label={label} aria-busy="true">
+      <div className="skeleton skeleton-title" />
+      <div className="skeleton-grid"><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /></div>
+      <div className="skeleton skeleton-wide" />
+      <p className="meta">{label}…</p>
+    </div>
+  );
+}
+
+function StudentBoard({ students, submissions, onOpen }: {
+  students: StudentSummary[];
+  submissions: DashboardData["submissions"];
+  onOpen: (id: number) => void;
+}) {
+  const lastByStudent = new Map<number, DashboardData["submissions"][number]>();
+  for (const sub of submissions) if (!lastByStudent.has(sub.studentId)) lastByStudent.set(sub.studentId, sub);
+  return (
+    <section className="card student-board" aria-label="학생 상태 보드">
+      <div className="student-board-head"><span>학생</span><span>현재 DAY</span><span>정답률</span><span>마지막 제출</span><span>상태</span></div>
+      {students.map((student) => {
+        const last = lastByStudent.get(student.id);
+        const rate = student.engramAccuracy ?? student.accuracy;
+        return (
+          <button key={student.id} className={`student-board-row ${student.care ? "care" : ""}`} onClick={() => onOpen(student.id)}>
+            <span className="board-student"><span className="avatar board-avatar" style={{ background: schoolDot[student.school] ?? "#64748b" }}>{initials(student.name)}</span><span><b>{student.name}</b><small>{student.school || "학교 미입력"}</small></span></span>
+            <span className="board-cell"><small>현재 DAY</small><b>{student.engramProgress ? student.engramProgress.currentLabel.replace("ENGRAM ", "") : "기록 없음"}</b>{student.engramProgress && <em>{student.engramProgress.completed}/{student.engramProgress.total} 완료</em>}</span>
+            <span className="board-cell"><small>정답률</small><b>{rate === null ? "—" : `${rate}%`}</b>{student.predicted !== null && <em>예상 내신 {student.predicted}점</em>}</span>
+            <span className="board-cell"><small>마지막 제출</small><b>{last ? formatRelative(last.submittedAt) : "아직 없음"}</b>{last && <em>{last.examTitle}</em>}</span>
+            <span className={`tag ${student.care ? "red" : last ? "green" : "gray"}`}>{student.care ? "집중 케어" : last ? "진행 중" : "시작 전"}</span>
+          </button>
+        );
+      })}
+    </section>
+  );
+}
+
+function EngramProgressMap({ exams, onOpen }: {
+  exams: StudentExam[];
+  onOpen: (exam: StudentExam, section: StudentExamSection) => void;
+}) {
+  const units = [...exams].filter((exam) => engramUnitFromTitle(exam.title) !== null)
+    .sort((a, b) => compareEngramTitles(a.title, b.title));
+  if (units.length === 0) return null;
+  const total = units.reduce((sum, exam) => sum + exam.sections.length, 0);
+  const done = units.reduce((sum, exam) => sum + exam.sections.filter((section) => section.submission).length, 0);
+  return (
+    <section className="progress-map" aria-label="ENGRAM 진도 지도">
+      <div className="progress-map-head"><div><h3>내 진도 지도</h3><p>완료한 DAY는 채워지고, 지금 차례만 눌러서 시작할 수 있어요.</p></div><strong>{done}/{total}</strong></div>
+      <div className="progress-map-track"><span style={{ width: `${total ? Math.round((done / total) * 100) : 0}%` }} /></div>
+      {units.map((exam) => (
+        <div className="progress-unit" key={exam.id}>
+          <div className="progress-unit-label"><b>{exam.title.replace("ENGRAM ", "")}</b><span>{exam.sections.filter((section) => section.submission).length}/{exam.sections.length}</span></div>
+          <div className="progress-nodes">
+            {[...exam.sections].sort((a, b) => a.startNumber - b.startNumber).map((section) => {
+              const state = section.submission ? "done" : section.isCurrent && section.isOpen ? "current" : "locked";
+              return (
+                <button key={section.id} className={`progress-node ${state}`} disabled={state === "locked"}
+                  aria-label={`${exam.title} ${section.name} ${state === "done" ? "완료" : state === "current" ? "지금 할 DAY" : "잠김"}`}
+                  onClick={() => onOpen(exam, section)}>
+                  <span>{state === "done" ? "✓" : section.name.replace("DAY ", "")}</span>
+                  <small>{section.name}</small>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+      <div className="progress-legend"><span><i className="done" />완료</span><span><i className="current" />지금 차례</span><span><i className="locked" />잠김</span></div>
+    </section>
+  );
+}
+
 function formatRelative(iso: string) {
   const t = new Date(iso).getTime();
   if (Number.isNaN(t)) return "";
@@ -479,6 +564,9 @@ export default function Home() {
     ).values(),
   );
   const dashStudents = [...students].sort((a, b) => (a.predicted ?? 999) - (b.predicted ?? 999));
+  const urgentExams = regularOpenExams.filter((exam) => { const info = deadlineInfo(exam.deadlineAt); return Boolean(info?.urgent || info?.overdue); });
+  const missingStudentNames = Array.from(new Set(regularOpenExams.flatMap((exam) => exam.missingStudents.map((student) => student.name))));
+  const analysisWaitingStudents = students.filter((student) => (data?.submissions ?? []).some((submission) => submission.studentId === student.id) && !data?.analyses?.[student.id]);
   // 성적 통계 (전체 학생 기준, 기록 있는 학생만 평균에 포함)
   const schoolNames = Array.from(
     new Set([
@@ -545,6 +633,7 @@ export default function Home() {
             <h1>ENGRAM</h1>
             <p>{loadError || "불러오는 중이에요…"}</p>
           </div>
+          {!loadError && <LoadingSkeleton label="ENGRAM을 준비하고 있어요" />}
         </div>
       </div>
     );
@@ -646,7 +735,7 @@ export default function Home() {
         {notice && <div className="notice">{notice}</div>}
         {loadError && <div className="notice error">{loadError}</div>}
         {!data ? (
-          <p className="empty-note">데이터를 불러오는 중이에요…</p>
+          <LoadingSkeleton label="오늘 할 일을 불러오고 있어요" />
         ) : (
           <>
             {view === "dashboard" && (
@@ -676,8 +765,20 @@ export default function Home() {
                       </button>
                       <button className="todo-row" onClick={() => setView("exams")}>
                         <span className={`todo-check ${missingTotal === 0 ? "done" : ""}`} aria-hidden="true" />
-                        <span className="todo-label">미제출 확인</span>
+                        <span className="todo-label">미제출 학생{missingStudentNames.length ? ` · ${missingStudentNames.join(", ")}` : ""}</span>
                         <b>{missingTotal}건</b>
+                      </button>
+                      <button className="todo-row" onClick={() => setView("exams")}>
+                        <span className={`todo-check ${urgentExams.length === 0 ? "done" : ""}`} aria-hidden="true" />
+                        <span className="todo-label">마감 임박 회차{urgentExams.length ? ` · ${urgentExams.map((exam) => exam.title).join(", ")}` : ""}</span><b>{urgentExams.length}개</b>
+                      </button>
+                      <button className="todo-row" onClick={() => { if (analysisWaitingStudents[0]) { setSelectedId(analysisWaitingStudents[0].id); setView("detail"); } else setView("overview"); }}>
+                        <span className={`todo-check ${analysisWaitingStudents.length === 0 ? "done" : ""}`} aria-hidden="true" />
+                        <span className="todo-label">AI 분석 대기{analysisWaitingStudents.length ? ` · ${analysisWaitingStudents.map((student) => student.name).join(", ")}` : ""}</span><b>{analysisWaitingStudents.length}명</b>
+                      </button>
+                      <button className="todo-row" onClick={() => document.getElementById("recent-submissions")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+                        <span className={`todo-check ${recentSubmissions.length > 0 ? "done" : ""}`} aria-hidden="true" />
+                        <span className="todo-label">최근 제출{recentSubmissions[0] ? ` · ${recentSubmissions[0].studentName} ${formatRelative(recentSubmissions[0].submittedAt)}` : ""}</span><b>{recentSubmissions.length}건</b>
                       </button>
                     </section>
                     <button className="card stat-card" onClick={() => setView("exams")}>
@@ -815,13 +916,9 @@ export default function Home() {
                     </span>
                   </div>
                   {dashStudents.length === 0 ? (
-                    <p className="empty-note">등록된 학생이 없어요. 학생 관리에서 추가하세요.</p>
+                    <EmptyState title="등록된 학생이 없어요" desc="학생을 추가하면 현재 DAY와 제출 상태를 한 줄로 볼 수 있어요." actionLabel="학생 추가하기" onAction={() => setView("students")} />
                   ) : (
-                    <section className="student-grid dash-students">
-                      {dashStudents.map((s) => (
-                        <StudentCard key={s.id} s={s} onOpen={() => { setSelectedId(s.id); setView("detail"); }} />
-                      ))}
-                    </section>
+                    <StudentBoard students={dashStudents} submissions={data.submissions} onOpen={(id) => { setSelectedId(id); setView("detail"); }} />
                   )}
                 </div>
 
@@ -831,7 +928,7 @@ export default function Home() {
                     <span className="recent-count">최근 7일 {recentCount}건</span>
                   </div>
                   {recentSubmissions.length === 0 ? (
-                    <p className="empty-note">아직 제출 기록이 없어요. 학생이 답안을 제출하면 여기에 떠요.</p>
+                    <EmptyState title="아직 제출 기록이 없어요" desc="학생이 답안을 제출하면 가장 먼저 여기에 표시돼요." actionLabel="회차 확인하기" onAction={() => setView("exams")} />
                   ) : (
                     recentSubmissions.map((sub) => {
                       const stu = students.find((x) => x.id === sub.studentId);
@@ -907,15 +1004,9 @@ export default function Home() {
                 </section>
 
                 {filtered.length === 0 ? (
-                  <p className="empty-note">등록된 학생이 없어요. 학생 관리에서 추가하세요.</p>
+                  <EmptyState title="등록된 학생이 없어요" desc="학생을 추가하면 현재 DAY와 제출 상태를 한 줄로 볼 수 있어요." actionLabel="학생 추가하기" onAction={() => setView("students")} />
                 ) : (
-                  <section className="student-grid">
-                    {[...filtered]
-                      .sort((a, b) => (a.predicted ?? 999) - (b.predicted ?? 999))
-                      .map((s) => (
-                        <StudentCard key={s.id} s={s} onOpen={() => { setSelectedId(s.id); setView("detail"); }} />
-                      ))}
-                  </section>
+                  <StudentBoard students={[...filtered].sort((a, b) => (a.predicted ?? 999) - (b.predicted ?? 999))} submissions={data.submissions} onOpen={(id) => { setSelectedId(id); setView("detail"); }} />
                 )}
               </>
             )}
@@ -1006,7 +1097,7 @@ export default function Home() {
                 </div>
 
                 {students.length === 0 ? (
-                  <p className="empty-note">등록된 학생이 없어요. 학생 관리에서 추가하세요.</p>
+                  <EmptyState title="등록된 학생이 없어요" desc="학생을 추가하면 현재 DAY와 제출 상태를 한 줄로 볼 수 있어요." actionLabel="학생 추가하기" onAction={() => setView("students")} />
                 ) : (
                   <>
                     <section className="card chart-card dash-recent">
@@ -1447,6 +1538,7 @@ function WeaknessPanel({
         )}
       </div>
       {!live && <p className="empty-note">샘플 모드에서는 실제 분석을 실행할 수 없어요.</p>}
+      {live && !result && !busy && <EmptyState title="아직 AI 분석이 없어요" desc="범위를 고르고 AI 약점 분석을 누르면 약점과 학부모 리포트가 만들어져요." />}
       {error && <div className="warn">{error}</div>}
       {result && (
         <>
@@ -3197,11 +3289,12 @@ function StudentMode({
                 </section>
               );
             })()}
+            {exams && <EngramProgressMap exams={exams} onOpen={startExam} />}
             {error && <div className="warn">{error}</div>}
             {!exams ? (
-              <p className="empty-note">회차를 불러오는 중이에요…</p>
+              <LoadingSkeleton label="내 회차를 불러오고 있어요" />
             ) : exams.length === 0 ? (
-              <p className="empty-note">지금 풀 수 있는 회차가 없어요. 선생님이 회차를 열면 여기에 나타나요.</p>
+              <EmptyState title="지금 풀 수 있는 회차가 없어요" desc="선생님이 회차를 열면 숙제와 진도 지도에 나타나요." />
             ) : (
               [...exams].sort((a, b) => compareEngramTitles(a.title, b.title)).map((e) => (
                 <button
@@ -3284,6 +3377,11 @@ function StudentMode({
                 )}
               </section>
             )}
+            <nav className="mobile-bottom-tab student-bottom-tab" aria-label="학생 메뉴">
+              <button className="active" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}><Icon name="home" size={20} /><span>홈</span></button>
+              <button onClick={() => document.querySelector(".progress-map")?.scrollIntoView({ behavior: "smooth", block: "start" })}><Icon name="chart" size={20} /><span>진도</span></button>
+              <button onClick={() => document.querySelector(".student-homework")?.scrollIntoView({ behavior: "smooth", block: "start" })}><Icon name="clipboard" size={20} /><span>숙제</span></button>
+            </nav>
             <button
               className="ghost-btn full-ghost"
               onClick={async () => {
@@ -3584,6 +3682,11 @@ function ParentMode({
               </div>
               <span className="level-stage">{level.stage}{level.provisional ? " · 잠정" : ""}</span>
             </div>
+            <div className="parent-big-numbers" aria-label="핵심 학습 지표">
+              <div><small>완료 DAY</small><b>{child.engramProgress.completed}<span>/{child.engramProgress.total}</span></b></div>
+              <div><small>누적 정답률</small><b>{child.engramAccuracy !== null ? `${child.engramAccuracy}%` : "준비 중"}</b></div>
+              <div><small>현재 수준</small><b className="parent-big-level">{level.stage}</b><span>{level.provisional ? "잠정 판정" : "확정 판정"}</span></div>
+            </div>
             <div className="parent-progress-summary">
               <div>
                 <small>완료</small>
@@ -3698,7 +3801,7 @@ function ParentMode({
         <section className="card list-card">
           <h3 className="parent-section-title">최근 제출 회차</h3>
           {view.submissions.length === 0 ? (
-            <p className="empty-note">아직 제출한 회차가 없어요.</p>
+            <EmptyState title="아직 제출한 회차가 없어요" desc="첫 DAY를 제출하면 숙제 기록과 정답률이 여기에 쌓여요." actionLabel="진도 보기" onAction={() => setParentTab("progress")} />
           ) : (
             (showAllSubmissions ? view.submissions : view.submissions.slice(0, 10)).map((s) => (
               <div className="list-row" key={s.id}>
