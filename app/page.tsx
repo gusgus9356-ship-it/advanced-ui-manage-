@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { answerKey, schools } from "@/lib/data";
 import {
   compareEngramTitles,
@@ -167,14 +167,19 @@ function initials(name: string) {
 }
 
 function TrendChart({ data, danger }: { data: number[]; danger?: boolean }) {
-  const w = 260;
-  const h = 54;
+  const w = 320;
+  const h = 76;
+  const top = 14;
+  const bottom = 66;
   const color = danger ? "#e03131" : "#3182f6";
+  const grid = [top, (top + bottom) / 2, bottom];
   if (data.length === 0) {
     return (
-      <span className="trend-empty" aria-hidden="true">
+      <span className="trend-chart-wrap trend-empty" aria-hidden="true">
         <svg className="trend-chart" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
-          <line x1="4" y1={h - 10} x2={w - 4} y2={h - 10} stroke="#d7dce3" strokeWidth="2" strokeDasharray="5 6" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          {grid.map((y, i) => (
+            <line key={y} x1="4" y1={y} x2={w - 4} y2={y} stroke={i === grid.length - 1 ? "#cbd2da" : "#e5e8ec"} strokeWidth="1.5" strokeDasharray={i === grid.length - 1 ? undefined : "5 6"} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          ))}
         </svg>
         <span>내신 기록이 쌓이면 추이 곡선이 그려져요</span>
       </span>
@@ -182,8 +187,8 @@ function TrendChart({ data, danger }: { data: number[]; danger?: boolean }) {
   }
   // 0~100 고정 축이라 학생끼리 곡선 높이를 그대로 비교할 수 있다.
   const pts = data.map((v, i) => [
-    data.length === 1 ? w / 2 : 8 + (i / (data.length - 1)) * (w - 16),
-    h - 8 - (Math.min(100, Math.max(0, v)) / 100) * (h - 18),
+    data.length === 1 ? w / 2 : 10 + (i / (data.length - 1)) * (w - 20),
+    bottom - (Math.min(100, Math.max(0, v)) / 100) * (bottom - top),
   ]);
   // Catmull-Rom → 베지어 변환으로 꺾인 선이 아닌 부드러운 곡선을 만든다.
   const curve = pts.reduce((path, [x, y], i) => {
@@ -197,20 +202,35 @@ function TrendChart({ data, danger }: { data: number[]; danger?: boolean }) {
     const c2y = y - (ny - py) / 6;
     return `${path} C ${c1x},${c1y} ${c2x},${c2y} ${x},${y}`;
   }, "");
-  const [lastX, lastY] = pts[pts.length - 1];
+  const [lastX] = pts[pts.length - 1];
   return (
-    <svg className="trend-chart" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label={`내신 정답률 추이 ${data.map((v) => `${Math.round(v)}%`).join(", ")}`}>
-      {data.length >= 2 && <path d={`${curve} L ${lastX},${h} L ${pts[0][0]},${h} Z`} fill={color} opacity="0.09" stroke="none" />}
-      {data.length >= 2 && <path d={curve} fill="none" stroke={color} strokeWidth="2.2" strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
+    <span
+      className="trend-chart-wrap"
+      role="img"
+      aria-label={`내신 정답률 추이 ${data.map((v) => `${Math.round(v)}%`).join(", ")}`}
+      style={{ "--trend-color": color } as CSSProperties}
+    >
+      <svg className="trend-chart" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
+        {grid.map((y, i) => (
+          <line key={y} x1="4" y1={y} x2={w - 4} y2={y} stroke={i === grid.length - 1 ? "#cbd2da" : "#e5e8ec"} strokeWidth="1.5" strokeDasharray={i === grid.length - 1 ? undefined : "5 6"} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+        ))}
+        {data.length >= 2 && <path d={`${curve} L ${lastX},${bottom} L ${pts[0][0]},${bottom} Z`} fill={color} opacity="0.09" stroke="none" />}
+        {data.length >= 2 && <path d={curve} fill="none" stroke={color} strokeWidth="2.4" strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
+      </svg>
       {pts.map(([x, y], i) => (
-        <circle key={i} cx={x} cy={y} r={i === pts.length - 1 ? 3.6 : 2.4} fill={i === pts.length - 1 ? color : "#fff"} stroke={color} strokeWidth="1.8" vectorEffect="non-scaling-stroke" />
+        <span
+          key={i}
+          className={`trend-point${i === pts.length - 1 ? " last" : ""}`}
+          style={{ left: `${(x / w) * 100}%`, top: `${(y / h) * 100}%` }}
+          aria-hidden="true"
+        />
       ))}
       {data.length === 1 && (
-        <text x={lastX} y={Math.max(12, lastY - 10)} textAnchor="middle" fontSize="12" fontWeight="700" fill={color}>
+        <span className="trend-point-label" style={{ left: `${(pts[0][0] / w) * 100}%`, top: `${(pts[0][1] / h) * 100}%` }} aria-hidden="true">
           {Math.round(data[0])}%
-        </text>
+        </span>
       )}
-    </svg>
+    </span>
   );
 }
 
