@@ -835,3 +835,108 @@ a.ghost-btn { display: inline-flex; align-items: center; justify-content: center
   .omr-head, .omr-row { grid-template-columns: 34px repeat(5, minmax(44px, 1fr)) 30px; }
   .omr-bubble { width: 44px; height: 44px; }
 }
+
+/* ============================================================
+   2026-12-30 승인 시안 적용 (DESIGN.md)
+   선생님: Refero/Vercel — 헤어라인, 작은 반경, 모노 라벨
+   학생·학부모: oh-my-design/토스 — 파랑은 눌러야 할 것에만
+   기능 변경 없음. 시각 토큰만 덮어쓴다.
+   ============================================================ */
+:root {
+  --blue: #3182f6;
+  --blue-pressed: #2272eb;
+  --blue-weak-bg: #e8f3ff;
+  --blue-weak-ink: #1b64da;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+/* ---------- 선생님 화면 (.shell) ---------- */
+.shell { background: #fafafa; }
+.shell .card { border-radius: 10px; box-shadow: none; }
+.shell .page-title { font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
+.shell h2, .shell h3 { font-weight: 700; letter-spacing: -.02em; }
+.shell .primary-btn, .shell .ghost-btn, .shell .new-exam-btn { border-radius: 8px; }
+.shell .primary-btn { font-weight: 700; }
+.shell .icon-btn { border-radius: 8px; }
+.shell .refresh button { border-radius: 8px; }
+.shell .select, .shell .add-form input, .shell .add-form select,
+.shell .form-grid input, .shell .form-grid select, .shell .form-textarea,
+.shell .inline-input { border-radius: 8px; }
+.shell .notice, .shell .sample-banner, .shell .boost { border-radius: 10px; }
+.shell .analysis-text { border-radius: 10px; background: #fafafa; }
+.shell .engram-summary { border-radius: 10px; background: #fff; }
+.shell .engram-insights > div { border-radius: 8px; }
+.shell .tag, .shell .chip { border-radius: 6px; }
+.shell .status { border-radius: 999px; }
+
+/* 라벨·메타: 모노스페이스 대문자 + 자간 (한글은 Pretendard로 폴백) */
+.shell .kpi small, .shell .student-predicted small, .shell .trend-head,
+.shell .school-chip, .shell .recent-count, .shell .data-mode,
+.shell th, .shell .banner-stat small, .shell .engram-insights small,
+.shell .live-pill, .shell .topbar-date {
+  font-family: var(--mono), "Pretendard Variable", Pretendard, sans-serif;
+  font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+}
+.shell .topbar-date { font-size: 12.5px; }
+.shell th { font-size: 11.5px; }
+
+/* KPI·숫자 위계: 외치지 않는 굵기, tabular */
+.shell .kpi { padding: 18px 20px; }
+.shell .kpi b { font-size: 30px; font-weight: 700; }
+.shell .banner-stat b { font-weight: 700; }
+.shell .student-predicted b { font-weight: 700; }
+.shell .dash-pct { font-weight: 700; }
+
+/* 학생 카드: 떠오르는 그림자 대신 경계선만 */
+.shell .student-card:hover { transform: none; box-shadow: none; border-color: #b9c2cf; }
+.shell .student-card.care { border-left: 3px solid #e03131; }
+.shell .todo-row, .shell .exam-progress-row, .shell .recent-row, .shell .dash-row { border-radius: 8px; }
+.shell .bar-track { background: #eef1f4; }
+
+/* ---------- 학생·학부모 화면 (토스 계열) ---------- */
+.student-shell, .parent-shell { font-size: 15.5px; }
+.student-shell .full-btn, .parent-shell .full-btn {
+  background: var(--blue); min-height: 56px; border-radius: 16px;
+  font-size: 16.5px; font-weight: 600; letter-spacing: -.01em;
+}
+.student-shell .full-btn:hover:not(:disabled), .parent-shell .full-btn:hover:not(:disabled) { background: var(--blue-pressed); }
+.student-shell .full-btn:disabled, .parent-shell .full-btn:disabled { opacity: .45; cursor: default; }
+.student-shell .back-link, .parent-shell .back-link { color: var(--blue); font-weight: 700; }
+.student-shell .login-hero .logo-mark { color: var(--blue); }
+.student-shell .field input:focus, .student-shell .written-input:focus {
+  border-color: var(--blue); box-shadow: 0 0 0 4px var(--blue-weak-bg);
+}
+.student-shell .progress-fill { background: var(--blue); }
+.student-shell .progress-head b { color: var(--blue); }
+.student-shell .q-chip.answered { background: var(--blue); border-color: var(--blue); }
+.student-shell .q-chip.current { outline-color: var(--blue-weak-bg); }
+.student-shell .option.selected { border-color: var(--blue); background: var(--blue-weak-bg); color: var(--blue-weak-ink); }
+.student-shell .option.selected .radio { border-color: var(--blue); }
+.student-shell .option.selected .radio::after { background: var(--blue); }
+.student-shell .result .score { color: var(--blue); }
+.student-shell .exam-pick, .student-shell .role-card { border-radius: 16px; }
+.student-shell .role-card:hover { border-color: #c3cad4; box-shadow: none; transform: none; }
+.student-shell .role-icon { background: var(--blue-weak-bg); color: var(--blue); border-radius: 14px; }
+.student-shell .student-homework { border-radius: 16px; }
+
+/* OMR: 선택 파랑 채움, 미입력 중립 → 제출 시도 후 빨강(.missing 기존 규칙 유지) */
+.omr-count { background: var(--blue-weak-bg); color: var(--blue-weak-ink); border-radius: 12px; }
+.omr-sheet { border-radius: 16px; box-shadow: none; border-color: var(--line); }
+.omr-bubble:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); }
+.omr-bubble:focus-visible { outline-color: var(--blue-weak-bg); }
+.omr-bubble.selected { background: var(--blue); border-color: var(--blue); box-shadow: none; }
+.omr-number small { color: var(--blue-weak-ink); }
+
+/* 학부모: 약한 버튼, 탭, 수준 카드 */
+.parent-shell .ghost-btn {
+  background: var(--blue-weak-bg); color: var(--blue-weak-ink);
+  border-color: transparent; border-radius: 12px; min-height: 44px; font-weight: 700;
+}
+.parent-shell .ghost-btn:hover { background: #d6e9ff; }
+.parent-tabs { border-radius: 14px; background: #eef1f4; }
+.parent-tab { border-radius: 11px; font-weight: 700; }
+.parent-tab.active { color: var(--ink); box-shadow: 0 1px 4px rgba(25,31,40,.08); }
+.parent-shell .card { border-radius: 16px; box-shadow: none; }
+.level-stage { background: var(--blue-weak-bg); color: var(--blue-weak-ink); }
+.level-status.normal { background: var(--blue-weak-bg); color: var(--blue-weak-ink); }
+.parent-progress-card .progress-fill, .progress-hero .progress-fill { background: var(--blue); }
